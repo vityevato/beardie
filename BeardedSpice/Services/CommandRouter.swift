@@ -229,6 +229,19 @@ final class CommandRouter: NSObject {
     }
 
     private func sendMediaRemoteCommand(for command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        // MediaRemote targets the browser's elected media session, not the
+        // selected bridge tab. With several media tabs that can control a
+        // different player, so keep the command inside the selected tab.
+        let mediaTabs = BrowserBridgeService.shared.mediaTabCount(
+            instanceId: bridge.bridgeInstanceId
+        )
+        guard mediaTabs <= 1 else {
+            DDLogInfo(
+                "CommandRouter: \(mediaTabs) media tabs in \(bridge.bridgeInstanceId); "
+                    + "skipping browser-wide MediaRemote fallback"
+            )
+            return false
+        }
         guard let bundleIdentifier = mediaRemoteBundleIdentifier(for: bridge) else {
             DDLogInfo("CommandRouter: bridge tab has no browser bundle identifier")
             return false

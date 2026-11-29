@@ -40,7 +40,7 @@ Otherwise the caller runs the legacy adapter method.
 
 | Selected player | toggle | next / previous | favorite | volume |
 |---|---|---|---|---|
-| `BrowserBridgeTabAdapter` | bridge `command` (`toggle`) | bridge `next` / `previous` via the Media Session shim; MediaRemote fallback | MediaRemote `LikeTrack` only | legacy |
+| `BrowserBridgeTabAdapter` | bridge `command` (`toggle`) | bridge `next` / `previous` via the Media Session shim, then a 15-second seek in the selected tab; browser-wide MediaRemote fallback only with one media tab | MediaRemote `LikeTrack` only | legacy |
 | native application | targeted MediaRemote `TogglePlayPause` (or `Play`/`Pause`) | targeted `NextTrack` / `PreviousTrack` | targeted `LikeTrack` | legacy |
 | Sonos / legacy web | legacy adapter | legacy adapter | legacy adapter | legacy |
 
@@ -71,11 +71,13 @@ trigger is added in Stage 4; Stage 5 uses it when native adapters are removed.
 - `title`, `URL`, `key`, `trackInfo` come from the bridge tab;
 - `isPlaying` comes from `playbackState`;
 - `frontmost` is true when the browser is the frontmost application and the
-  tab is its active tab;
+  extension reports this tab as the active tab of the **last focused browser
+  window**. The check is live (`isActive`), because `tab.active` is true for the
+  active tab of every window and cannot distinguish two media windows;
 - `toggleTab` raises the tab on the first call and restores the previously
   active tab on the next call;
-- `pause`, `next`, `previous`, `favorite` and volume are not routed in this
-  stage.
+- `toggle`, `next`, `previous`, `favorite` and volume are routed through
+  `CommandRouter`; see the table above.
 
 `NowPlayingBrowserTabs` builds and caches adapters from
 `BrowserBridgeService.activeInstances` on every `refreshTabs` call. Cached
@@ -85,6 +87,13 @@ Tabs without media metadata are not exposed.
 `AppDelegate.refreshTabs` and `setActiveTabShortcut` include these adapters next
 to legacy web tabs, native apps and Sonos rooms, so they appear in the status
 menu and participate in the normal frontmost/menu selection.
+
+Before a player is selected, `AppDelegate.autoSelectTabWithForceFocused:`
+refreshes every connected bridge. Media Session-only players such as
+SoundCloud do not emit DOM media events, so a cached snapshot can otherwise
+report only the other tab. `nextTrack`, `previousTrack` and `favorite` use
+`forceFocused: YES`; when several players are playing, the frontmost browser
+tab receives the command even if the previous selection is still alive.
 
 `activatePlayingTab` is back to the existing path:
 
@@ -169,6 +178,16 @@ exactly as before.
   - `BSActiveTab.displayName` returned `Chromium` for the bridge adapter.
 - Stage 4 bridge E2E: Chromium toggle/next/previous reached the page; see
   `docs/nowplaying-browser-bridge.md`.
+- Chromium multi-player E2E with YouTube and SoundCloud in separate windows,
+  both playing:
+  - bridge `state` reported two media tabs, including the Media Session-only
+    SoundCloud tab;
+  - focusing SoundCloud and pressing toggle paused only SoundCloud; focusing
+    YouTube and pressing toggle paused only YouTube;
+  - focusing SoundCloud and pressing next changed only the SoundCloud track;
+  - focusing YouTube and pressing next/previous seeked only the YouTube video;
+  - no browser-wide MediaRemote fallback was used while two media tabs were
+    present.
 - Safari Raise/Hide E2E with two windows and a different frontmost app:
   - `isActive` is queried live before Hide;
   - Raise activates Safari before the tab/window switch;
@@ -189,10 +208,11 @@ exactly as before.
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
-- Bridge `next`/`previous` require the page to register Media Session action
-  handlers in the MAIN world. Pages without handlers fall back to a targeted
-  MediaRemote command: `NextTrack`/`PreviousTrack` first, then
-  `SkipForward`/`SkipBackward` (15-second skip).
+- Bridge `next`/`previous` prefer the page's Media Session action handlers.
+  When a handler is missing but the tab has an audio/video element, the content
+  script seeks that element by 15 seconds. A browser-wide MediaRemote fallback
+  is used only when the browser has a single media tab; with several media tabs
+  it is skipped so the selected tab cannot control another tab's player.
 - Bridge favorite is available only when MediaRemote reports a `LikeTrack`
   command for the browser; there is no generic page-level favorite.
 - Volume for bridge and native players stays on `BSVolumeControlProtocol`;

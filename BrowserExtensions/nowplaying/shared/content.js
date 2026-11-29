@@ -48,20 +48,27 @@
 
   function collectState() {
     const element = primaryMediaElement();
-    if (!element) {
+    const session = navigator.mediaSession;
+    const sessionMetadata = session && session.metadata;
+    // Some players (for example SoundCloud) expose playback only through the
+    // Media Session API and keep no audio/video element in the page. Keep such
+    // a player visible and controllable instead of dropping it entirely.
+    if (!element && !sessionMetadata) {
       return null;
     }
     const data = metadata();
-    const playing = !element.paused && !element.ended;
+    const playing = element
+      ? (!element.paused && !element.ended)
+      : (session.playbackState === "playing");
     return {
       title: data.title,
       artist: data.artist,
       album: data.album,
       artworkURLs: data.artworkURLs,
       playbackState: playing ? "playing" : "paused",
-      position: Number.isFinite(element.currentTime) ? element.currentTime : null,
-      duration: Number.isFinite(element.duration) ? element.duration : null,
-      playbackRate: Number.isFinite(element.playbackRate) ? element.playbackRate : null
+      position: element && Number.isFinite(element.currentTime) ? element.currentTime : null,
+      duration: element && Number.isFinite(element.duration) ? element.duration : null,
+      playbackRate: element && Number.isFinite(element.playbackRate) ? element.playbackRate : null
     };
   }
 
@@ -91,6 +98,18 @@
     (eventName) => document.addEventListener(eventName, scheduleState, true)
   );
   document.addEventListener("visibilitychange", scheduleState, true);
+
+  function seekFallback(command) {
+    const element = primaryMediaElement();
+    if (!element || !Number.isFinite(element.currentTime)) {
+      return null;
+    }
+    const delta = command === "next" ? 15 : -15;
+    const target = element.currentTime + delta;
+    const duration = Number.isFinite(element.duration) ? element.duration : null;
+    element.currentTime = Math.max(0, duration === null ? target : Math.min(target, duration));
+    return { success: true, fallback: "seek" };
+  }
 
   function commandViaMediaSession(command, position) {
     return new Promise((resolve) => {
@@ -152,13 +171,30 @@
 
     if (command === "next" || command === "previous") {
       const action = command === "next" ? "nexttrack" : "previoustrack";
-      commandViaMediaSession(action).then(sendResponse);
+      commandViaMediaSession(action).then(function (result) {
+        if (!result || !result.success) {
+          // Pages such as YouTube do not register nexttrack/previoustrack.
+          // Seeking in the selected tab is still better than a browser-wide
+          // MediaRemote fallback, which can hit another media tab.
+          result = seekFallback(command) || result;
+        }
+        scheduleState();
+        sendResponse(result);
+      });
       return true;
     }
 
     if (!element) {
-      if (command === "play" || command === "pause") {
-        commandViaMediaSession(command).then(sendResponse);
+      if (command === "play" || command === "pause" || command === "toggle") {
+        const action = command === "toggle"
+          ? ((navigator.mediaSession && navigator.mediaSession.playbackState === "playing")
+            ? "pause"
+            : "play")
+          : command;
+        commandViaMediaSession(action).then(function (result) {
+          scheduleState();
+          sendResponse(result);
+        });
         return true;
       }
       sendResponse({ success: false, error: "no-media-element" });

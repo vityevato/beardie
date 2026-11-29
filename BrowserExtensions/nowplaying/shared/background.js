@@ -35,6 +35,7 @@
   let debugEnabled = false;
   const tabMedia = new Map();
   const tabMediaFrames = new Map();
+  const tabMediaFrame = new Map();
 
   function log() {
     NP.log.apply(null, Array.from(arguments));
@@ -236,7 +237,7 @@
         bestFrameId = frameId;
       }
     }
-    return bestState;
+    return bestState ? { state: bestState, frameId: bestFrameId } : null;
   }
 
   function updateFrameMedia(tabId, frameId, state) {
@@ -255,14 +256,17 @@
     }
     const effective = effectiveMedia(tabId);
     if (effective) {
-      tabMedia.set(tabId, effective);
+      tabMedia.set(tabId, effective.state);
+      tabMediaFrame.set(tabId, effective.frameId);
     } else {
       tabMedia.delete(tabId);
+      tabMediaFrame.delete(tabId);
     }
   }
 
   function clearTabMedia(tabId) {
     tabMediaFrames.delete(tabId);
+    tabMediaFrame.delete(tabId);
     tabMedia.delete(tabId);
   }
 
@@ -410,10 +414,13 @@
     }
   }
 
-  function tabMessage(tabId, message) {
+  function tabMessage(tabId, message, frameId) {
+    const options = typeof frameId === "number" && frameId >= 0 ? { frameId: frameId } : null;
     return new Promise((resolve) => {
       try {
-        const result = api.tabs.sendMessage(tabId, message);
+        const result = options
+          ? api.tabs.sendMessage(tabId, message, options)
+          : api.tabs.sendMessage(tabId, message);
         if (result && typeof result.then === "function") {
           result.then(resolve).catch((error) => resolve({ success: false, error: String(error) }));
           return;
@@ -421,7 +428,15 @@
       } catch (_) {
         // Fall through to the callback form.
       }
-      api.tabs.sendMessage(tabId, message, (response) => resolve(response || { success: false }));
+      try {
+        if (options) {
+          api.tabs.sendMessage(tabId, message, options, (response) => resolve(response || { success: false }));
+        } else {
+          api.tabs.sendMessage(tabId, message, (response) => resolve(response || { success: false }));
+        }
+      } catch (error) {
+        resolve({ success: false, error: String(error) });
+      }
     });
   }
 
@@ -474,11 +489,15 @@
   }
 
   async function commandTab(message) {
+    // Send the command to the frame that reported the effective media.
+    // Broadcasting to every frame lets an empty iframe answer
+    // `no-media-element` before the playing main frame.
+    const frameId = tabMediaFrame.get(message.tabId);
     const response = await tabMessage(message.tabId, {
       type: "command",
       command: message.command,
       position: message.position
-    });
+    }, frameId);
     sendAck(message.requestId, Boolean(response && response.success), response && response.error);
   }
 

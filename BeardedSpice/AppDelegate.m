@@ -357,7 +357,6 @@ BOOL accessibilityApiEnabled = NO;
     ASSIGN_WEAK(self);
     dispatch_async(_workingQueue, ^{
         ASSIGN_STRONG(self);
-        [BrowserBridgeService refreshState];
         [USE_STRONG(self) autoSelectTabWithForceFocused:NO];
 
         dispatch_sync(dispatch_get_main_queue(), ^{
@@ -398,7 +397,9 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        [sself autoSelectTabWithForceFocused:NO];
+        // When several players are playing, the frontmost one must receive
+        // next/previous even if the previous selection is still alive.
+        [sself autoSelectTabWithForceFocused:YES];
         if (![[CommandRouter shared] performNextWithSelection:sself.activeApp]) {
             [sself.activeApp next];
         }
@@ -409,7 +410,7 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        [sself autoSelectTabWithForceFocused:NO];
+        [sself autoSelectTabWithForceFocused:YES];
         if (![[CommandRouter shared] performPreviousWithSelection:sself.activeApp]) {
             [sself.activeApp previous];
         }
@@ -420,7 +421,7 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        [sself autoSelectTabWithForceFocused:NO];
+        [sself autoSelectTabWithForceFocused:YES];
         if (![[CommandRouter shared] performFavoriteWithSelection:sself.activeApp]) {
             [sself.activeApp favorite];
         }
@@ -785,17 +786,13 @@ BOOL accessibilityApiEnabled = NO;
 // Must be invoked in workingQueue
 - (void)autoSelectTabWithForceFocused:(BOOL)forceFocused{
 
-    // A bridge tab can stay selected after its media snapshot went empty.
-    // Refresh the bridge before rebuilding the player list, otherwise the
-    // selection falls through to another playing source (for example Sonos)
-    // even though the page is still playing.
-    TabAdapter *activeTab = _activeApp.activeTab;
-    if ([activeTab isKindOfClass:[BrowserBridgeTabAdapter class]]) {
-        BrowserBridgeTabAdapter *bridgeTab = (BrowserBridgeTabAdapter *)activeTab;
-        if (![bridgeTab hasCurrentMedia]) {
-            DDLogInfo(@"Refreshing bridge state for the selected tab before player selection");
-            [BrowserBridgeService refreshState];
-        }
+    // Bridge playback can change without a media-element event (for example
+    // SoundCloud uses only Media Session). Refresh every connected bridge
+    // before rebuilding the player list, otherwise `playingTabs` and the
+    // frontmost tab can both be stale.
+    if ([BrowserBridgeService hasActiveInstances]) {
+        DDLogInfo(@"Refreshing bridge state before player selection");
+        [BrowserBridgeService refreshState];
     }
 
     [self refreshTabs:self];

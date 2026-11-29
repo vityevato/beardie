@@ -72,11 +72,12 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     }
 
     override func frontmost() -> Bool {
+        // `tab.active` is true for the active tab of every window, so it
+        // cannot distinguish two browser windows with a media tab each.
+        // Selection runs on the working queue; query the extension for the
+        // tab that is active in the last focused window.
         let current = withSnapshot { $0 }
-        guard let frontmostBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
-            return false
-        }
-        return frontmostBundle == current.browserBundleIdentifier && current.tab.active
+        return liveFrontmost(current)
     }
 
     override func isActivated() -> Bool {
@@ -194,9 +195,14 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     /// active tab of the last focused browser window. The cached `tab.active`
     /// can lag behind an actual window/tab switch.
     private func liveFrontmost(_ current: Snapshot) -> Bool {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let browserFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
             == current.browserBundleIdentifier
-        else {
+        DDLogDebug(
+            "BrowserBridgeTabAdapter: frontmost check tab \(current.tab.tabId) "
+                + "window \(current.tab.windowId) main=\(Thread.isMainThread) "
+                + "browserFrontmost=\(browserFrontmost) cached=\(current.tab.active)"
+        )
+        guard browserFrontmost else {
             return false
         }
         if Thread.isMainThread {
@@ -213,7 +219,11 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             active = result
             semaphore.signal()
         }
-        _ = semaphore.wait(timeout: .now() + 1.0)
+        let waitResult = semaphore.wait(timeout: .now() + 1.0)
+        DDLogDebug(
+            "BrowserBridgeTabAdapter: frontmost result tab \(current.tab.tabId) "
+                + "active=\(active) timeout=\(waitResult == .timedOut)"
+        )
         return active
     }
 
@@ -297,17 +307,6 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     @objc var bridgeBrowserBundleIdentifier: String {
         withSnapshot { $0.browserBundleIdentifier }
-    }
-
-    /// True when the bridge service still has media for this exact tab. The
-    /// cached adapter snapshot can be stale after a state gap, so selection
-    /// must ask the service, not the adapter.
-    @objc var hasCurrentMedia: Bool {
-        let current = withSnapshot { $0 }
-        return BrowserBridgeService.shared.hasMedia(
-            instanceId: current.instanceId,
-            tabId: current.tab.tabId
-        )
     }
 
     static func pruneRaisedTabs(keeping keys: Set<String>) {
