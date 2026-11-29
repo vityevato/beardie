@@ -76,18 +76,23 @@ apps and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
 `BSActiveTab` selection therefore chooses bridge tabs like any other player.
 
 The adapter implements `toggleTab` around a live `isActive` query. Hide runs
-only when the browser is frontmost and the player tab is the active tab of the
-last focused browser window; otherwise the shortcut raises the player again.
-Raise records the current frontmost application (including the browser), then
-activates the browser before the extension switches the tab/window, because
-Safari can restore its last active tab when it becomes active. The extension
-re-captures the previous window and the target window's previous tab on every
-Raise, so a Raise that started in the browser replaces stale context. Hide
-restores the target tab, focuses the previous Safari window when it differs,
-and re-activates the previous application unless it is the browser. Playing or
-paused state is not a condition for Raise/Hide; it only contributes to
-selection through `isPlaying`. The full flow, paused behaviour and
-selection/matching split are described in `docs/nowplaying-target-resolver.md`.
+only when the browser process is active and the player tab is the active tab of
+the last focused browser window; otherwise the shortcut raises the player again.
+Application activation and hiding are delegated to `TabAdapter` /
+`runningSBApplication`, the same path used by native applications, Sonos and the
+legacy web adapters: Raise holds the current frontmost application and its
+focused window, waits for the `NSRunningApplication.isActive` KVO change (up to
+3 seconds), and only then switches the tab/window. Hide restores the target tab,
+focuses the previous Safari window when it differs, and returns to the held
+application and focused window. The extension re-captures the previous window
+and the target window's previous tab on every Raise, so a Raise that started in
+the browser replaces stale context. Playing or paused state is not a condition
+for Raise/Hide; it only contributes to selection through `isPlaying`. The full
+flow, paused behaviour and selection/matching split are described in
+`docs/nowplaying-target-resolver.md`.
+
+The shared application-activation model and the adapter contract are documented
+in `docs/adapter-application-activation.md`.
 
 The service also installs the native messaging manifest so the extension can
 discover the endpoint even when the legacy `BSWebSocketServerEnabled` option is

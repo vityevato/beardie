@@ -70,14 +70,27 @@ trigger is added in Stage 4; Stage 5 uses it when native adapters are removed.
 
 - `title`, `URL`, `key`, `trackInfo` come from the bridge tab;
 - `isPlaying` comes from `playbackState`;
-- `frontmost` is true when the browser is the frontmost application and the
+- `frontmost` is true when the browser process is active
+  (`NSRunningApplication.isActive` for the bridge instance PID) and the
   extension reports this tab as the active tab of the **last focused browser
   window**. The check is live (`isActive`), because `tab.active` is true for the
   active tab of every window and cannot distinguish two media windows;
 - `toggleTab` raises the tab on the first call and restores the previously
   active tab on the next call;
+- application activation and hiding are delegated to `TabAdapter` through
+  `runningSBApplication`, the same path used by native applications, Sonos and
+  the legacy web adapters. The bridge adapter only owns the browser-specific
+  tab/window switching;
 - `toggle`, `next`, `previous`, `favorite` and volume are routed through
   `CommandRouter`; see the table above.
+
+`activateTab` and `deactivateTab` also implement the tab-level `TabAdapter`
+contract used by `BSActiveTab.updateActiveTab` for Set Active Player Window,
+player next/previous and menu selection. A successful activate marks the tab
+raised; a successful restore clears it.
+
+The shared application-activation model and the adapter contract are documented
+in `docs/adapter-application-activation.md`.
 
 `NowPlayingBrowserTabs` builds and caches adapters from
 `BrowserBridgeService.activeInstances` on every `refreshTabs` call. Cached
@@ -110,18 +123,23 @@ There is no separate `NowPlayingBrowserTargets.toggle` selection path anymore.
 
 `toggleTab` decides between Raise and Hide with a live `isActive` query:
 
-- the browser must be frontmost (`NSWorkspace`), and
+- the browser process must be active (`NSRunningApplication.isActive` for the
+  bridge instance PID), and
 - the extension must report that the player tab is the active tab of the last
   focused browser window.
 
-If the tab is not active or the browser is not frontmost, the shortcut raises:
+If the tab is not active or the browser is not active, the shortcut raises:
 
-1. Record the current frontmost application, including the browser itself.
-2. Activate the browser and wait until it becomes frontmost.
-3. The extension captures the last focused Safari window and the active tab of
+1. Application-level Raise is delegated to `TabAdapter` /
+   `runningSBApplication`: it records the current frontmost application and
+   its focused AX window, sends the activation request, and waits for the
+   `NSRunningApplication.isActive` KVO change (up to 3 seconds).
+2. The extension captures the last focused Safari window and the active tab of
    the target window.
-4. The extension switches to the player tab and focuses its window.
-5. A successful ack marks the tab as raised.
+3. The extension switches to the player tab and focuses its window.
+4. The tab is marked raised only when the extension ack succeeds **and** the
+   browser process is active. A Raise that does not bring the browser forward is
+   logged as a failure and stays unraised.
 
 When the tab is already raised and active, the shortcut hides:
 
@@ -129,7 +147,9 @@ When the tab is already raised and active, the shortcut hides:
    the Raise.
 2. The extension focuses the previous Safari window when it differs from the
    target window.
-3. The app re-activates the previous application unless it is the browser.
+3. The app calls `deactivateApp`, which uses `runningSBApplication` to
+   re-activate the application that was frontmost before Raise and raise its
+   saved focused AX window (unless the browser itself was frontmost).
 4. A successful ack clears the raised flag; a failed restore keeps it for a
    retry.
 
