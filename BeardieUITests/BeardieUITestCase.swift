@@ -8,6 +8,8 @@
 import XCTest
 
 enum UITestLaunchArguments {
+    /// Network-neutral. Tests that do not want Sonos append
+    /// `-SonosSupport NO`; Controllers capture tests opt in explicitly.
     static let base: [String] = [
         "-AppleLanguages", "(en)",
         "-AppleLocale", "en_US",
@@ -17,8 +19,6 @@ enum UITestLaunchArguments {
         "-SUHasLaunchedBefore", "YES",
         "-BSHideStatusItem", "NO",
         "-BeardedSpiceLaunchAtLogin", "NO",
-        // Avoid the system local-network permission prompt while capturing UI.
-        "-SonosSupport", "NO",
     ]
 }
 
@@ -37,6 +37,12 @@ class BeardieUITestCase: XCTestCase {
     private(set) var app: XCUIApplication!
     private var didSaveFailureDiagnostics = false
 
+    /// Launch arguments used by `setUpWithError`. Subclasses override this to
+    /// opt into network-dependent state such as Sonos.
+    var launchArguments: [String] {
+        UITestLaunchArguments.base
+    }
+
     var defaultScreenshotElement: XCUIElement? {
         app.windows["Preferences"]
     }
@@ -47,7 +53,7 @@ class BeardieUITestCase: XCTestCase {
         continueAfterFailure = false
 
         let app = XCUIApplication()
-        app.launchArguments = UITestLaunchArguments.base
+        app.launchArguments = launchArguments
         app.launch()
         self.app = app
     }
@@ -60,12 +66,12 @@ class BeardieUITestCase: XCTestCase {
     }
 
     /// Relaunches the app with additional launch arguments. Used by tests that
-    /// need a deterministic keyboard-navigation mode.
+    /// need a deterministic keyboard-navigation mode or an explicit Sonos mode.
     func relaunch(extraArguments: [String]) {
         app?.terminate()
 
         let app = XCUIApplication()
-        app.launchArguments = UITestLaunchArguments.base + extraArguments
+        app.launchArguments = launchArguments + extraArguments
         app.launch()
         self.app = app
     }
@@ -82,17 +88,7 @@ class BeardieUITestCase: XCTestCase {
     private func saveFailureDiagnostics() {
         let name = "failure-\(safeFileName(self.name))"
         saveScreenshot(name, fullScreen: true)
-
-        let directory = screenshotDirectory
-        let fileURL = directory.appendingPathComponent("\(name)-ax.txt")
-
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try app.debugDescription.write(to: fileURL, atomically: true, encoding: .utf8)
-            print("Accessibility hierarchy saved: \(fileURL.path)")
-        } catch {
-            print("Could not save accessibility hierarchy: \(error)")
-        }
+        _ = saveAccessibilityHierarchy(name)
     }
 
     private var screenshotDirectory: URL {
@@ -137,13 +133,13 @@ class BeardieUITestCase: XCTestCase {
     }
 
     @discardableResult
-    func selectShortcutsTab() -> Bool {
+    func selectPreferencesTab(_ title: String) -> Bool {
         let window = app.windows["Preferences"]
 
         let candidates = [
-            window.toolbars.buttons["Shortcuts"],
-            app.toolbars.buttons["Shortcuts"],
-            window.buttons["Shortcuts"],
+            window.toolbars.buttons[title],
+            app.toolbars.buttons[title],
+            window.buttons[title],
         ]
 
         for candidate in candidates where candidate.waitForExistence(timeout: TestTimeouts.quick) {
@@ -151,8 +147,23 @@ class BeardieUITestCase: XCTestCase {
             return true
         }
 
-        XCTFail("The Shortcuts toolbar item did not appear")
+        XCTFail("The \(title) toolbar item did not appear")
         return false
+    }
+
+    @discardableResult
+    func selectShortcutsTab() -> Bool {
+        selectPreferencesTab("Shortcuts")
+    }
+
+    @discardableResult
+    func selectControllersTab() -> Bool {
+        selectPreferencesTab("Controllers")
+    }
+
+    @discardableResult
+    func selectGeneralTab() -> Bool {
+        selectPreferencesTab("General")
     }
 
     // MARK: - Screenshots
@@ -175,6 +186,25 @@ class BeardieUITestCase: XCTestCase {
             return fileURL
         } catch {
             XCTFail("Could not save screenshot '\(name)': \(error)")
+            return nil
+        }
+    }
+
+    /// Saves the current accessibility hierarchy for visual inspection. This is
+    /// useful even for passing capture tests: it lists labels, identifiers and
+    /// row structure that may be hard to read from a screenshot alone.
+    @discardableResult
+    func saveAccessibilityHierarchy(_ name: String) -> URL? {
+        let directory = screenshotDirectory
+        let fileURL = directory.appendingPathComponent("\(safeFileName(name))-ax.txt")
+
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try app.debugDescription.write(to: fileURL, atomically: true, encoding: .utf8)
+            print("Accessibility hierarchy saved: \(fileURL.path)")
+            return fileURL
+        } catch {
+            XCTFail("Could not save accessibility hierarchy '\(name)': \(error)")
             return nil
         }
     }

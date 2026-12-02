@@ -37,13 +37,16 @@
 - Do not update dependencies unless the task explicitly asks for it.
 - Do not commit or push without explicit user approval.
 
-## UI tests
+## UI feedback and UI tests
 
 - UI tests live in `BeardieUITests` and run through the `BeardieUITests` scheme.
-- Load `.agents/skills/beardie-ui-testing/SKILL.md` before writing or running UI tests.
+- Load `.agents/skills/beardie-ui-testing/SKILL.md` before writing or running UI tests **and whenever a task needs to know what the app displays**: which Preferences pane is open, which rows, labels or controls are visible, whether a control is clipped, or where focus is.
+- For UI-state questions, use the UI capture harness and read the captured PNG plus the accessibility hierarchy. Do not use lldb, AppleScript/System Events, or log-only checks as a substitute for visual verification.
+- Use logs, shell and lldb for non-visual state such as network access, XPC or MediaRemote. When a task changes or verifies UI, add a UI capture for the final visual confirmation.
 - Run UI tests selectively with `-only-testing:`; they need an unlocked GUI session.
 - UI tests are local only and must not be added to CI.
 - For UI changes, capture `before`/`after` screenshots and compare them for layout, clipping and readability; pixel-perfect similarity is not required.
+- Add stable accessibility identifiers for new UI and a capture test for every pane agents need to inspect.
 
 ## Safari web extension E2E
 

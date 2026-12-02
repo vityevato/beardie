@@ -1,6 +1,6 @@
 ---
 name: beardie-ui-testing
-description: Use when writing or running Beardie UI tests (BeardieUITests), capturing Preferences/Shortcuts screenshots, or changing UI that the tests cover.
+description: Use when writing or running Beardie UI tests, capturing or inspecting any Beardie UI (Preferences panes, screenshots, accessibility hierarchy), debugging what the app displays, or changing UI that the tests cover.
 ---
 
 # Beardie UI tests
@@ -9,12 +9,31 @@ description: Use when writing or running Beardie UI tests (BeardieUITests), capt
 
 - `BeardieUITests/` — XCUITest target.
 - `BeardieUITests` — shared scheme; UI tests are intentionally not part of the normal unit-test scheme or CI.
-- `BeardieUITestCase.swift` — deterministic launch arguments, opening Preferences through the status bar item, selecting the Shortcuts tab, screenshot and failure diagnostics.
+- `BeardieUITestCase.swift` — deterministic launch arguments, opening Preferences through the status bar item, selecting a Preferences tab, screenshot and accessibility-hierarchy helpers.
 - `ShortcutsPreferencesUITests.swift` — smoke test for the nine shortcut recorders, a record/clear test for `Play/Pause`, two Tab-navigation tests (keyboard navigation off/on), and the Shortcuts-pane screenshot capture.
+- `ControllersPreferencesUITests.swift` — Controllers-pane capture (with and without Sonos), optional Sonos room check, and repeated-open smoke test.
+
+## Inspecting UI (agent feedback loop)
+
+Use this workflow whenever the question is "what does the app show?", not only
+when changing the UI:
+
+1. Pick the capture test for the pane. If the pane has no capture test yet, add
+   one using `ControllersPreferencesUITests` as the pattern.
+2. Run only that test; never run the whole UI plan.
+3. Collect the PNG and read the accessibility hierarchy text file.
+4. Read the PNG with the image-reading tool and inspect labels, rows, clipping,
+   focus and layout.
+5. Report separately what was verified visually and what was verified only from
+   logs or backend state.
+
+Do not use lldb, AppleScript/System Events or synthesized clicks as a substitute
+for this loop when the question is visual. Those tools are for non-visual state
+and for reaching a state the UI harness cannot reach.
 
 ## Running
 
-UI tests need an unlocked GUI session. Smoke/capture/record tests can run with an unsigned local build. The Tab-navigation test additionally needs the **signed** app and a valid Accessibility permission for it, because Beardie uses a small CGEventTap to intercept Tab/Shift-Tab before `RecorderCocoa`'s local monitors.
+UI tests need an unlocked GUI session. Most smoke/capture/record tests can run with an unsigned local build. The Tab-navigation test needs the **signed** app and a valid Accessibility permission for it, because Beardie uses a small CGEventTap to intercept Tab/Shift-Tab before `RecorderCocoa`'s local monitors. The Sonos-enabled Controllers capture also uses the signed app so the existing Local Network permission applies.
 
 Run selectively, never a whole UI plan.
 
@@ -48,17 +67,54 @@ Why the flags:
 - `GCC_PRECOMPILE_PREFIX_HEADER=NO` and `SWIFT_PRECOMPILE_BRIDGING_HEADER=NO` — `ConfigConstants.h` is generated during the build and otherwise produces `ConfigConstants.h has been modified since the precompiled header` errors. If that error appears, remove the DerivedData `.pch` files and rerun with these flags.
 - `TEST_RUNNER_UI_SCREENSHOT_DIR` — makes an unsigned runner write screenshots to `.tmp/ui-screenshots/raw` instead of its temporary directory. A signed runner is sandboxed: it writes to its container, and `collect_ui_screenshots.sh` finds that container. The Tab test is normally run without this variable.
 
-## Screenshots
+## Controllers pane
 
-The capture test saves `shortcuts-pane.png` into `UI_SCREENSHOT_DIR` (unsigned runner) or the runner container (signed runner). Collect it into the repository:
+`ControllersPreferencesUITests` opens Preferences, selects the Controllers tab
+and saves `controllers-pane.png` plus `controllers-pane-ax.txt`.
+
+Unsigned layout capture with Sonos disabled:
 
 ```sh
-Scripts/collect_ui_screenshots.sh before
-# or after
-Scripts/collect_ui_screenshots.sh after
+TEST_RUNNER_UI_SCREENSHOT_DIR="$PWD/.tmp/ui-screenshots/raw" \
+xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
+  -configuration Debug -destination 'platform=OS X,arch=arm64' \
+  -derivedDataPath .tmp/ui-tests/DerivedData \
+  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureControllersPaneWithoutSonos \
+  CODE_SIGNING_ALLOWED=NO \
+  GCC_PRECOMPILE_PREFIX_HEADER=NO \
+  SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
 ```
 
-The result is in `.tmp/ui-screenshots/<subfolder>/`. The collector copies regular capture PNGs and ignores stale `failure-*` artifacts from earlier runs; failure diagnostics stay in the runner container/temp for inspection. Screenshots are for inspecting layout, clipping, labels, focus and visual state. They are **not** a pixel-perfect acceptance test: a new control may look different by design, and that is allowed.
+Signed capture with Sonos enabled (needs Local Network permission for Beardie):
+
+```sh
+xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
+  -configuration Debug -destination 'platform=OS X,arch=arm64' \
+  -derivedDataPath DerivedData \
+  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureControllersPaneWithSonos \
+  GCC_PRECOMPILE_PREFIX_HEADER=NO \
+  SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
+```
+
+The Sonos test waits for the `Sonos` group and skips when no Sonos devices are
+discoverable; a skip is not a layout failure. Run the no-Sonos capture for a
+deterministic screenshot of the pane structure. If macOS shows a Local Network
+prompt on the first Sonos-enabled run, allow it manually: the UI test cannot
+dismiss a system permission dialog.
+
+## Screenshots
+
+A capture test saves `<pane>.png` into `UI_SCREENSHOT_DIR` (unsigned runner) or the runner container (signed runner). Collect it into the repository:
+
+```sh
+Scripts/collect_ui_screenshots.sh before shortcuts-pane
+Scripts/collect_ui_screenshots.sh controllers controllers-pane
+Scripts/collect_ui_screenshots.sh controllers-sonos controllers-pane-sonos
+```
+
+The second argument is the pane capture name; when omitted, the collector keeps its historical `shortcuts-pane.png` preference. The result is in `.tmp/ui-screenshots/<subfolder>/`. With an explicit pane it copies only that PNG and its `-ax.txt` hierarchy; without one it copies regular capture files. Stale `failure-*` artifacts from earlier runs are ignored; failure diagnostics stay in the runner container/temp for inspection.
+
+Read the PNG with the image-reading tool. When the test saved an accessibility hierarchy (`controllers-pane-ax.txt`), read it too: it lists labels, identifiers, values and the row structure. Screenshots are for inspecting layout, clipping, labels, focus and visual state. They are **not** a pixel-perfect acceptance test: a new control may look different by design, and that is allowed.
 
 A pixel diff is an optional diagnostic:
 
@@ -92,7 +148,14 @@ The Shortcuts recorders expose stable identifiers:
 - `shortcut.playerNext`
 - `shortcut.playerPrevious`
 
-The status item is `statusItem`, and the status-menu Preferences item is `menu.preferences`. Keep these identifiers stable; update the UI tests when a control is intentionally renamed.
+The status item is `statusItem`, and the status-menu Preferences item is `menu.preferences`. The Controllers pane uses:
+
+- `controllers.table` — the strategies/controllers table;
+- `controllers.group` — a group row (`Sonos`, `Native`, `Web`);
+- `controllers.name` — the name cell of a non-group row;
+- `controllers.enabled` — the enable checkbox of a non-group row.
+
+Keep these identifiers stable; update the UI tests when a control is intentionally renamed. Use `staticTexts["Sonos"]` or the accessibility hierarchy to find Sonos rooms by their displayed names.
 
 ## Notes
 
@@ -109,5 +172,5 @@ The status item is `statusItem`, and the status-menu Preferences item is `menu.p
 - The Tab test takes about 1.5–2 minutes because it walks all nine recorders in both directions.
 - `testRecordsAndClearsPlayPauseShortcut` records F19 with no modifier flags, then clears it. Using a no-modifier function key avoids leaving Command/Option/Control flags in the test runner, which previously leaked into the following Tab test and recorded Control-Tab into the next recorder.
 - A global hotkey press cannot be synthesized by the test runner on this machine: `CGPreflightPostEventAccess()` is `false`. Verify actual global triggering manually, or grant the runner Accessibility/Input Monitoring and add a separate test.
-- The base launch arguments include `-SonosSupport NO` to avoid the system local-network permission prompt while capturing screenshots.
-- The test base class saves a full-screen screenshot and the accessibility hierarchy on assertion failures into the same screenshot directory. Warnings and performance issues do not create failure artifacts.
+- Base launch arguments are network-neutral. Shortcuts tests add `-SonosSupport NO` to avoid the local-network prompt; Controllers tests opt into `-SonosSupport YES` or `NO` explicitly. Do not put a global Sonos off switch back into the shared base.
+- The test base class saves a full-screen screenshot and the accessibility hierarchy on assertion failures. Capture tests also save the PNG and AX hierarchy on success via `saveScreenshot` / `saveAccessibilityHierarchy`. Warnings and performance issues do not create failure artifacts.
