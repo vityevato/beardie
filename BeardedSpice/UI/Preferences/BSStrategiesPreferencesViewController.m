@@ -64,6 +64,13 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
     
 }
 
+- (void)viewWillAppear {
+    [super viewWillAppear];
+    // Refresh once per opening, not on every table reload: a reset inside
+    // loadMediaControllerObjects created a notification feedback loop.
+    [SonosRoomsController.singleton refresh];
+}
+
 - (void)viewDidLoad {
     // sets links
     NSAttributedString *linkString = [self.unsupportedPrefixTextField.stringValue

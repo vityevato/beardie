@@ -38,6 +38,12 @@ document records the model so a later adapter does not repeat the mistake.
    common layer once.** Every adapter should benefit from the fix; do not add a
    browser-only or adapter-only workaround.
 
+During the Now Playing transition the legacy site-specific web adapters and the
+old per-application native adapters remain in the source tree for reference but
+are not registered as player sources. The active sources are the browser
+bridge, the generic MediaRemote native players (`NowPlayingNativeTabs`) and
+Sonos.
+
 ## The shared mechanism
 
 Class hierarchy:
@@ -336,6 +342,7 @@ Interpretation:
 - `BeardedSpice/NativeApps/BSNativeAppTabAdapter.m`
 - `BeardedSpice/Sonos/SonosTabAdapter.swift`
 - `BeardedSpice/Services/BrowserBridgeTabAdapter.swift`
+- `BeardedSpice/Services/NowPlayingNativeTabAdapter.swift`
 - Apple AppKit `NSRunningApplication.h`: `isActive` is KVO-observable and means
   "frontmost"; `activateWithOptions` does not guarantee activation.
 - Apple AppKit `NSApplication.h`: cooperative activation and

@@ -10,6 +10,7 @@ extern NSString *const kBSTrackNameImage;
 extern NSString *const kBSTrackNameTrack;
 extern NSString *const kBSTrackNameAlbum;
 extern NSString *const kBSTrackNameArtist;
+extern NSString *const kBSTrackNameProgress;
 extern NSString *const kBSTrackNameFavorited;
 
 @class UserNotification;

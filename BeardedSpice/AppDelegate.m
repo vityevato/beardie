@@ -45,6 +45,11 @@
 #define VOLUME_RELAXING_TIMEOUT             2 //seconds
 #define AUTOUPDATE_COMPATIBILITY_INTERVAL   3600*24 // 24 hours
 
+/// The legacy site-specific web adapters and per-application native adapters
+/// are kept in the source tree only as a reference while the universal Now
+/// Playing sources are being finished. They no longer contribute players.
+static BOOL const LegacyPlayerSourcesEnabled = NO;
+
 NSString *const InUpdatingStrategiesState = @"InUpdatingStrategiesState";
 
 typedef enum{
@@ -208,10 +213,14 @@ BOOL accessibilityApiEnabled = NO;
         }
     }];
     
-    _nativeAppTabsController = BSNativeAppTabsController.singleton;
+    _nativeAppTabsController = LegacyPlayerSourcesEnabled
+        ? BSNativeAppTabsController.singleton
+        : nil;
     
-    _browserExtensionsController = BSBrowserExtensionsController.singleton;
-    [_browserExtensionsController start];
+    if (LegacyPlayerSourcesEnabled) {
+        _browserExtensionsController = BSBrowserExtensionsController.singleton;
+        [_browserExtensionsController start];
+    }
     _sonosRoomsController = SonosRoomsController.singleton;
 
     _updater = [AppUpdater new];
@@ -225,6 +234,13 @@ BOOL accessibilityApiEnabled = NO;
         [self openPreferences:self];
     }
 
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    // A local-network permission can be granted while Beardie is in the
+    // background (System Settings). Restart Sonos discovery on every return to
+    // the app so the rooms appear without a relaunch.
+    [_sonosRoomsController refresh];
 }
 
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename{
@@ -329,7 +345,8 @@ BOOL accessibilityApiEnabled = NO;
 
         }];
     }
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:BeardieBrowserExtensionsFirstRun]) {
+    if (LegacyPlayerSourcesEnabled
+        && [[NSUserDefaults standardUserDefaults] boolForKey:BeardieBrowserExtensionsFirstRun]) {
         //when `first run` operations completed
         dispatch_block_t completion = ^(){[[NSUserDefaults standardUserDefaults] setBool:NO forKey:BeardieBrowserExtensionsFirstRun];};
         
@@ -397,9 +414,7 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        // When several players are playing, the frontmost one must receive
-        // next/previous even if the previous selection is still alive.
-        [sself autoSelectTabWithForceFocused:YES];
+        [sself autoSelectTabWithForceFocused:NO];
         if (![[CommandRouter shared] performNextWithSelection:sself.activeApp]) {
             [sself.activeApp next];
         }
@@ -410,7 +425,7 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        [sself autoSelectTabWithForceFocused:YES];
+        [sself autoSelectTabWithForceFocused:NO];
         if (![[CommandRouter shared] performPreviousWithSelection:sself.activeApp]) {
             [sself.activeApp previous];
         }
@@ -421,7 +436,7 @@ BOOL accessibilityApiEnabled = NO;
     __weak typeof(self) wself = self;
     dispatch_async(_workingQueue, ^{
         __strong typeof(wself) sself = self;
-        [sself autoSelectTabWithForceFocused:YES];
+        [sself autoSelectTabWithForceFocused:NO];
         if (![[CommandRouter shared] performFavoriteWithSelection:sself.activeApp]) {
             [sself.activeApp favorite];
         }
@@ -678,15 +693,20 @@ BOOL accessibilityApiEnabled = NO;
 #pragma mark Helper methods
 /////////////////////////////////////////////////////////////////////////
 
+- (NSArray<TabAdapter *> *)playerTabs {
+    NSMutableArray<TabAdapter *> *tabs = [NSMutableArray array];
+    [tabs addObjectsFromArray:[NowPlayingBrowserTabs tabs]];
+    [tabs addObjectsFromArray:[NowPlayingNativeTabs tabs]];
+    if (_sonosRoomsController) {
+        [tabs addObjectsFromArray:_sonosRoomsController.tabs];
+    }
+    return tabs;
+}
+
 - (BOOL)setActiveTabShortcut{
 
     @try {
-        NSArray <TabAdapter *> *tabs = _browserExtensionsController.webSocketServer.tabs;
-        tabs = [tabs arrayByAddingObjectsFromArray:_nativeAppTabsController.tabs];
-        tabs = [tabs arrayByAddingObjectsFromArray:_sonosRoomsController.tabs];
-        tabs = [tabs arrayByAddingObjectsFromArray:[NowPlayingBrowserTabs tabs]];
-
-        for (TabAdapter *tab in tabs) {
+        for (TabAdapter *tab in [self playerTabs]) {
             if (tab.frontmost) {
                 return [_activeApp updateActiveTab:tab];
             }
@@ -729,11 +749,7 @@ BOOL accessibilityApiEnabled = NO;
         
         if (accessibilityApiEnabled) {
             
-            NSMutableArray <TabAdapter *> *tabs = [NSMutableArray new];
-            [tabs addObjectsFromArray:_browserExtensionsController.webSocketServer.tabs];
-            [tabs addObjectsFromArray:_nativeAppTabsController.tabs];
-            [tabs addObjectsFromArray:_sonosRoomsController.tabs];
-            [tabs addObjectsFromArray:[NowPlayingBrowserTabs tabs]];
+            NSMutableArray<TabAdapter *> *tabs = [[self playerTabs] mutableCopy];
             
             __block BOOL enabled = NO;
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -785,6 +801,10 @@ BOOL accessibilityApiEnabled = NO;
 
 // Must be invoked in workingQueue
 - (void)autoSelectTabWithForceFocused:(BOOL)forceFocused{
+
+    // Native player state changes without Beardie commands; refresh the
+    // MediaRemote client list before rebuilding the player cache.
+    [NowPlayingCoordinator refreshForSelection];
 
     // Bridge playback can change without a media-element event (for example
     // SoundCloud uses only Media Session). Refresh every connected bridge
@@ -1088,6 +1108,7 @@ BOOL accessibilityApiEnabled = NO;
     if (enabled) {
         [_browserExtensionsController resume];
         [_sonosRoomsController resume];
+        [_sonosRoomsController refresh];
         DDLogInfo(@"Network tabs services resumed");
     }
     else {

@@ -120,12 +120,42 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     override func trackInfo() -> BSTrack! {
         withSnapshot {
-            BSTrack(info: [
+            var info: [String: Any] = [
                 kBSTrackNameTrack: $0.tab.mediaTitle ?? $0.tab.title ?? "",
                 kBSTrackNameArtist: $0.tab.artist ?? "",
                 kBSTrackNameAlbum: $0.tab.album ?? ""
-            ])
+            ]
+            if let position = $0.tab.position,
+               let duration = $0.tab.duration,
+               duration > 0 {
+                info[kBSTrackNameProgress] =
+                    "\(Self.formatTime(position)) / \(Self.formatTime(duration))"
+            }
+            if let artwork = $0.tab.artworkURLs.first {
+                info[kBSTrackNameImage] = artwork
+            }
+            return BSTrack(info: info)
         }
+    }
+
+    override func toggle() -> Bool {
+        CommandRouter.shared.perform(command: .toggle, bridge: self)
+    }
+
+    override func pause() -> Bool {
+        CommandRouter.shared.performPause(for: self)
+    }
+
+    override func next() -> Bool {
+        CommandRouter.shared.perform(command: .next, bridge: self)
+    }
+
+    override func previous() -> Bool {
+        CommandRouter.shared.perform(command: .previous, bridge: self)
+    }
+
+    override func favorite() -> Bool {
+        CommandRouter.shared.perform(command: .favorite, bridge: self)
     }
 
     /// Raise when the tab is not the active frontmost tab. When it is already
@@ -356,8 +386,27 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         runningBrowser(current)?.isActive ?? false
     }
 
+    private static func formatTime(_ time: Double) -> String {
+        let total = max(0, Int(time.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     @objc var browserDisplayName: String {
         withSnapshot { $0.browserDisplayName }
+    }
+
+    /// Player-facing name for notifications and player rotation. The browser
+    /// name alone is not useful when several browser players are open; use the
+    /// site host for bridge tabs and fall back to the browser name.
+    @objc var playerDisplayName: String {
+        withSnapshot { current in
+            guard let urlString = current.tab.url,
+                  let host = URL(string: urlString)?.host,
+                  !host.isEmpty else {
+                return current.browserDisplayName
+            }
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
     }
 
     @objc var bridgeInstanceId: String {

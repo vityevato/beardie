@@ -36,19 +36,20 @@ uses it for command routing; Raise/Hide works from the selected `TabAdapter`.
 `CommandRouter` sits between the existing selection and the transports. It
 receives `BSActiveTab` after `autoSelectTabWithForceFocused:` has already
 chosen the player and returns `true` only when it delivered the command.
-Otherwise the caller runs the legacy adapter method.
+Otherwise the caller runs the adapter method.
 
 | Selected player | toggle | next / previous | favorite | volume |
 |---|---|---|---|---|
-| `BrowserBridgeTabAdapter` | bridge `command` (`toggle`) | bridge `next` / `previous` via the Media Session shim, then a 15-second seek in the selected tab; browser-wide MediaRemote fallback only with one media tab | MediaRemote `LikeTrack` only | legacy |
-| native application | targeted MediaRemote `TogglePlayPause` (or `Play`/`Pause`) | targeted `NextTrack` / `PreviousTrack` | targeted `LikeTrack` | legacy |
-| Sonos / legacy web | legacy adapter | legacy adapter | legacy adapter | legacy |
+| `BrowserBridgeTabAdapter` | bridge `command` (`toggle`) | bridge `next` / `previous` via the Media Session shim, then a 15-second seek in the selected tab; browser-wide MediaRemote fallback only with one media tab | MediaRemote `LikeTrack` only | none |
+| `NowPlayingNativeTabAdapter` | targeted MediaRemote `TogglePlayPause` (or `Play`/`Pause`) | targeted `NextTrack` / `PreviousTrack` | targeted `LikeTrack` | none / system |
+| Sonos | legacy adapter | legacy adapter | legacy adapter | legacy |
 
 Routing conditions:
 
-- targeted MediaRemote commands require `UseSystemNowPlaying`, healthy XPC, a
-  matching client and an enabled supported command;
-- bridge commands require `UseBrowserBridge` and a connected instance;
+- targeted MediaRemote commands require `UseSystemNowPlaying` (enabled by
+  default), healthy XPC, a matching client and an enabled supported command;
+- bridge commands require `UseBrowserBridge` (enabled by default) and a
+  connected instance;
 - the router never changes `activeApp.activeTab` and never asks
   `autoSelectTabWithForceFocused:` to select again;
 - MediaRemote command numbers are taken from the client's reported
@@ -58,7 +59,7 @@ Routing conditions:
 The command UI does not change. The status menu keeps only the player list and
 the existing application items; commands are triggered by hotkeys and media
 keys. Capability checks are internal to the router: they decide whether a
-targeted MediaRemote command can be used or the legacy adapter path must run.
+targeted MediaRemote command can be used or the adapter path must run.
 
 `pauseOthers` is exposed by `ElectionController` and `CommandRouter`; it pauses
 every other playing MediaRemote client through separate transactions. No UI
@@ -97,22 +98,46 @@ in `docs/adapter-application-activation.md`.
 identity keeps `BSActiveTab` and the raise state stable across menu refreshes.
 Tabs without media metadata are not exposed.
 
-`AppDelegate.refreshTabs` and `setActiveTabShortcut` include these adapters next
-to legacy web tabs, native apps and Sonos rooms, so they appear in the status
-menu and participate in the normal frontmost/menu selection.
+## Generic native players
+
+`NowPlayingNativeTabs` exposes native applications from the MediaRemote client
+snapshot as `NowPlayingNativeTabAdapter` players. The adapter implements the same
+`TabAdapter` contract as the bridge and uses `runningSBApplication` for
+activation and hiding. Media commands are targeted MediaRemote transactions
+through `CommandRouter`.
+
+The source excludes:
+
+- browser clients and browser helpers; browsers are handled by the bridge;
+- Sonos; the Sonos adapter owns the living-room players;
+- Beardie itself, system UI agents and background-only processes;
+- clients without a running regular activation-policy application.
+
+One adapter is exposed per effective bundle, even when MediaRemote reports
+several clients for the same application. Applications that do not register a
+MediaRemote client are intentionally not exposed; that limitation is accepted
+for the transition. `UseSystemNowPlaying` is enabled by default and is required
+for this source.
+
+`AppDelegate.refreshTabs` and `setActiveTabShortcut` include the bridge adapters
+next to the generic native players and Sonos rooms, so they appear in the status
+menu and participate in the normal frontmost/menu selection. The legacy
+site-specific web adapters and the old per-application native adapters are kept
+in the source tree for reference but are no longer player sources.
 
 Before a player is selected, `AppDelegate.autoSelectTabWithForceFocused:`
-refreshes every connected bridge. Media Session-only players such as
-SoundCloud do not emit DOM media events, so a cached snapshot can otherwise
-report only the other tab. `nextTrack`, `previousTrack` and `favorite` use
-`forceFocused: YES`; when several players are playing, the frontmost browser
-tab receives the command even if the previous selection is still alive.
+refreshes every connected bridge and the MediaRemote client list. Media
+Session-only players such as SoundCloud do not emit DOM media events, and native
+player state changes without Beardie commands, so a cached snapshot would make
+`isPlaying` and frontmost selection stale. `nextTrack`, `previousTrack` and
+`favorite` keep the pre-transition `forceFocused: NO`; `playPauseToggle` keeps
+`forceFocused: YES`.
 
 `activatePlayingTab` is back to the existing path:
 
 ```text
 autoSelectTabWithForceFocused:NO
-  → activeApp.activeTab (bridge adapter or legacy adapter)
+  → activeApp.activeTab (bridge or generic native adapter)
   → activatePlayingTab
   → toggleTab
 ```
@@ -166,15 +191,54 @@ ignored.
 
 Raise/Hide for browser tabs depends only on `UseBrowserBridge`, because the
 bridge already reports playback state. `UseSystemNowPlaying` is not required for
-this path; it stays the gate for the read-only MediaRemote snapshot and future
-command routing.
+the page-level bridge commands; it is required for the generic native player
+source and MediaRemote fallbacks.
 
-When `UseBrowserBridge` is off, no bridge tabs exist, and the app behaves
-exactly as before.
+When `UseBrowserBridge` is off, no bridge browser players exist; generic native
+players and Sonos remain. The legacy web strategies are no longer a fallback.
+
+## Sonos discovery
+
+Sonos rooms are discovered over SSDP and therefore require macOS Local Network
+permission. The app declares `NSLocalNetworkUsageDescription` in
+`BeardedSpice/Beardie-Info.plist`; the first SSDP probe triggers the system
+prompt.
+
+RxSonosLib is configured to scan SSDP every 10 seconds. `SonosRoomsController`
+adds an explicit SSDP probe on launch, on its 10-second empty-room retry, and
+when the app becomes active, wakes from sleep, or the Controllers preferences
+are opened.
+Refresh calls are throttled to once per 2 seconds and do not recreate an active
+group subscription, so activation and opening Controllers cannot pile up
+subscriptions.
+
+The controller posts `SonosRoomsChanged` only when the group list actually
+changes. Re-subscribing to the RxSonosLib `BehaviorSubject` re-emits the current
+value; that repeat must not reload the Controllers list, or a notification loop
+can spin at millisecond intervals. Room enable/disable changes rebuild the room
+adapters even when the group list is unchanged.
+
+Local Network permission on current macOS versions is not managed by TCC, so
+`tccutil reset LocalNetwork` cannot reset it. It can also get stuck after an app
+rebuild or reboot: Settings may show Beardie as allowed while the process still
+gets `EHOSTUNREACH`. If the Controllers list and the player menu contain no Sonos
+items:
+
+1. Check System Settings → Privacy & Security → Local Network and allow every
+   Beardie entry; toggle the permission off and on.
+2. When developing, run the app from one stable path. Stale entries for an old
+   `/Applications/Beardie.app` and the current DerivedData build can coexist and
+   make the permission unreliable.
+3. If toggling does not help, log out and back in or reboot; a known workaround
+   is briefly disabling and re-enabling the network interface.
 
 ## Verification
 
-- `BeardieTests`: 61 tests pass, including:
+- Sonos: with Local Network permission allowed, the app discovered
+  `groups=2 rooms=2 tabs=1 [Зал | Кухня]`; opening Controllers repeatedly
+  produced at most one SSDP probe per opening and no repeated group
+  notifications.
+- `BeardieTests`: 62 tests pass, including:
   - `BrowserTargetResolverTests`: paused player resolves, playing/paused
     selection, bundle/helper matching, conflicting artist, ambiguous metadata,
     stale data, paused tab state;
@@ -221,10 +285,17 @@ exactly as before.
 
 ## Known limitations
 
-- Stage 4.2 (player switching with `playerNext`/`playerPrevious`) is not
-  implemented: `BrowserBridgeTabAdapter` does not yet implement
-  `activateApp`/`deactivateApp`/`activateTab`/`deactivateTab`, so switching
-  players to/from a bridge tab does not use the Raise/Hide lifecycle.
+- Stage 4.2 (player switching with `playerNext`/`playerPrevious`) is in
+  progress: `BrowserBridgeTabAdapter` now implements
+  `activateTab`/`deactivateTab` and uses the common
+  `TabAdapter`/`runningSBApplication` activation path. The cross-player matrix
+  (browser ↔ native ↔ Sonos, browser tab A ↔ browser tab B) still needs manual
+  verification.
+- Legacy site-specific web adapters and per-application native adapters are
+  disabled as player sources; their code remains in the tree for reference.
+  Browser players come from the bridge, native players from MediaRemote
+  clients. Native applications that do not register with MediaRemote are not
+  exposed.
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.

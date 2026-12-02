@@ -77,6 +77,8 @@
 	</dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>We need this access for getting information about current track and playback control.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Beardie uses the local network to discover and control Sonos speakers.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

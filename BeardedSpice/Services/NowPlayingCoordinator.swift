@@ -137,6 +137,16 @@ final class NowPlayingCoordinator: NSObject {
         UserDefaults.standard.bool(forKey: "UseSystemNowPlaying")
     }
 
+    /// Refreshes the MediaRemote client list before player selection. Player
+    /// state changes without Beardie commands, so a cached snapshot would make
+    /// `isPlaying` and frontmost selection stale.
+    @objc static func refreshForSelection() {
+        guard isEnabled else {
+            return
+        }
+        _ = snapshotSync(force: true, timeout: 1.0)
+    }
+
     /// Returns the last known health, refreshing it when it is older than the
     /// short TTL. Blocks the calling queue for at most `timeout`.
     static func healthSync(force: Bool = false, timeout: TimeInterval = 2) -> NowPlayingHealth? {

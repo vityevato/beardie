@@ -50,7 +50,9 @@ dispatch_queue_t notificationQueue(void);
         BSMediaStrategy *strategy = [(BSWebTabAdapter *)_activeTab strategy];
         return strategy.displayName;
     } else if ([self isBridgeAdapter]) {
-        return [(BrowserBridgeTabAdapter *)_activeTab browserDisplayName];
+        return [(BrowserBridgeTabAdapter *)_activeTab playerDisplayName];
+    } else if ([self isNowPlayingNativeAdapter]) {
+        return [(NowPlayingNativeTabAdapter *)_activeTab displayName];
     }
     return nil;
 }
@@ -74,6 +76,8 @@ dispatch_queue_t notificationQueue(void);
         return result;
     } else if ([self isBridgeAdapter]) {
         return [_activeTab title];
+    } else if ([self isNowPlayingNativeAdapter]) {
+        return [_activeTab title];
     }
     return BSLocalizedString(@"Unknown", @"Active tab title if we do not know type of the tab.");
 }
@@ -91,6 +95,10 @@ dispatch_queue_t notificationQueue(void);
 
 - (BOOL)isBridgeAdapter {
     return [_activeTab isKindOfClass:BrowserBridgeTabAdapter.class];
+}
+
+- (BOOL)isNowPlayingNativeAdapter {
+    return [_activeTab isKindOfClass:NowPlayingNativeTabAdapter.class];
 }
 
 - (BOOL)isTabAdapter {

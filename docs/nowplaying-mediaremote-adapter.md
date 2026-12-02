@@ -127,25 +127,24 @@ command.
 
 `NowPlayingHealth` now includes `targetedCommandsAvailable`. It is true only
 after `capabilities` reports the targeted symbols, per-client reads and
-supported-command enumeration. When it is false, `CommandRouter` falls back to
-the legacy adapter path and the UI disables commands that have no legacy
-transport.
+supported-command enumeration. When it is false, targeted MediaRemote commands
+are unavailable; the generic native player source cannot control them.
 
 ## Feature flag
 
-`UseSystemNowPlaying` is registered as `NO` in `BeardedSpice/Defaults.plist`.
-When enabled, `NowPlayingCoordinator` fetches a snapshot and the health payload
-after the XPC connection is created, logs the sources, and serves the router's
-targeted command path.
-
-For local testing, the flag can be passed without changing preferences:
+`UseSystemNowPlaying` is registered as `YES` in `BeardedSpice/Defaults.plist`.
+It is enabled permanently for the universal native player source:
+`NowPlayingCoordinator` fetches a snapshot and the health payload after the XPC
+connection is created, `NowPlayingNativeTabs` exposes the MediaRemote clients as
+players, and `CommandRouter` serves targeted commands. The flag remains
+available for local debugging and can still be passed explicitly:
 
 ```sh
 open -n Beardie.app --args -UseSystemNowPlaying YES
 ```
 
-The browser bridge commands are gated separately by `UseBrowserBridge` and do
-not require `UseSystemNowPlaying`.
+The browser bridge is gated separately by `UseBrowserBridge` and does not
+require `UseSystemNowPlaying` for page-level commands.
 
 ## Startup reset
 

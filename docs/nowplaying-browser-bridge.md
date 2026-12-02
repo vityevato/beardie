@@ -9,6 +9,10 @@
   WebSocket, and publishes tab/media state. The Safari Web Extension target is
   built, embedded and registered; Safari end-to-end is blocked by Safari's
   signing requirements (see below).
+- Update 2026-11-29: the legacy web-strategy bridge is disabled as a player
+  source; `UseBrowserBridge` is enabled by default and the browser bridge is
+  the only browser player source. The legacy sources remain in the tree for
+  reference.
 
 ## Architecture
 
@@ -35,9 +39,9 @@ Safari Web Extension
       └─ same WebSocket bridge
 ```
 
-The legacy `BSStrategyWebSocketServer` is not used by the new bridge. It keeps
-serving the existing web strategies until Stage 6; only the native messaging
-manifest now also allows the new extension ID.
+The legacy `BSStrategyWebSocketServer` is not used by the new bridge. It is no
+longer started as a player source; only the native messaging manifest now also
+allows the new extension ID.
 
 ## App-side service
 
@@ -58,10 +62,12 @@ manifest now also allows the new extension ID.
 - exposes active bridge tabs as `BrowserBridgeTabAdapter` players through
   `NowPlayingBrowserTabs`; see the Stage 3 section below;
 - clears the published endpoint on stop and on app termination;
-- runs only when `UseBrowserBridge` is enabled (default `NO`).
+- runs when `UseBrowserBridge` is enabled (default `YES` in
+  `BeardedSpice/Defaults.plist`; the flag remains for local debugging).
 
-`UseBrowserBridge` is registered in `BeardedSpice/Defaults.plist` as `NO`.
-For local testing:
+The legacy web-strategy bridge is no longer a player source; the bridge is the
+only browser player source. For local debugging the flag can still be passed
+explicitly:
 
 ```sh
 open -n Beardie.app --args -UseBrowserBridge YES
@@ -71,9 +77,11 @@ open -n Beardie.app --args -UseBrowserBridge YES
 
 `NowPlayingBrowserTabs` converts every bridge tab with media metadata into a
 `BrowserBridgeTabAdapter`, and `AppDelegate.refreshTabs` /
-`setActiveTabShortcut` include those adapters next to legacy web tabs, native
-apps and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
+`setActiveTabShortcut` include those adapters next to the generic native
+players and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
 `BSActiveTab` selection therefore chooses bridge tabs like any other player.
+The legacy site-specific web adapters and per-application native adapters remain
+in the source tree for reference only.
 
 The adapter implements `toggleTab` around a live `isActive` query. Hide runs
 only when the browser process is active and the player tab is the active tab of
@@ -292,7 +300,7 @@ for each dev session.
   - next/previous on the frontmost YouTube seeked the video by 15 seconds and
     left SoundCloud untouched;
   - no browser-wide MediaRemote fallback was used with two media tabs.
-- `BeardieTests`: 61 tests pass, including command-router skip fallbacks,
+- `BeardieTests`: 62 tests pass, including command-router skip fallbacks,
   `isActive`/`configure` encoding and diagnostic parsing.
 
 ## Known limitations
