@@ -132,7 +132,7 @@ It exits 0 for identical images and 1 for a pixel difference. Treat the result a
 - focus/recording state;
 - light and dark appearance.
 
-The historical MASShortcut baseline is `.tmp/ui-screenshots/before/shortcuts-pane.png`; it is a layout reference, not a target to match pixel-for-pixel. The current `RecorderCocoa` UI is in `.tmp/ui-screenshots/after/shortcuts-pane.png`.
+If local reference captures exist, the historical MASShortcut baseline is `.tmp/ui-screenshots/before/shortcuts-pane.png` and the current `RecorderCocoa` UI is in `.tmp/ui-screenshots/after/shortcuts-pane.png`. These are local artifacts and may be absent; when they are missing, capture the current pane and use it as the reference. They are not pixel-perfect targets.
 
 ## Accessibility identifiers
 
