@@ -19,6 +19,8 @@ final class ControllersPreferencesUITests: BeardieUITestCase {
         let table = window.tables["controllers.table"].firstMatch
         XCTAssertTrue(table.waitForExistence(timeout: TestTimeouts.element),
                       "The Controllers table did not appear")
+        XCTAssertFalse(window.staticTexts["Native"].firstMatch.exists,
+                       "The legacy native controller group should not be present")
 
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertNotNil(saveScreenshot("controllers-pane", of: window))

@@ -13,9 +13,9 @@ import Foundation
 /// Playing MediaRemote client list.
 ///
 /// Application activation and hiding are delegated to `TabAdapter` through
-/// `runningSBApplication`, the same path used by the legacy native adapters,
-/// Sonos and the browser bridge. Media commands use targeted MediaRemote
-/// transactions through the XPC controller.
+/// `runningSBApplication`, the same path used by Sonos and the browser bridge.
+/// Media commands use targeted MediaRemote transactions through the XPC
+/// controller.
 @objc(NowPlayingNativeTabAdapter)
 final class NowPlayingNativeTabAdapter: TabAdapter {
 

@@ -42,27 +42,6 @@ final class CommandRouterTests: XCTestCase {
         }
     }
 
-    final class FakeNativeAdapter: BSNativeAppTabAdapter {
-        let fakeApplication: runningSBApplication
-
-        override init() {
-            fakeApplication = runningSBApplication(application: nil, bundleIdentifier: "test.player")
-            super.init()
-        }
-
-        override var application: runningSBApplication! {
-            fakeApplication
-        }
-
-        override func showNotifications() -> Bool {
-            false
-        }
-
-        override func frontmost() -> Bool {
-            false
-        }
-    }
-
     private func makeClient(
         isPlaying: Bool = false,
         supportedCommands: [NowPlayingCommand] = [
@@ -92,17 +71,21 @@ final class CommandRouterTests: XCTestCase {
         )
     }
 
-    private func makeSelection(adapter: TabAdapter = FakeNativeAdapter()) -> BSActiveTab {
+    private func makeSelection(
+        client: NowPlayingClient? = nil,
+        adapter: TabAdapter? = nil
+    ) -> BSActiveTab {
         let selection = BSActiveTab()
-        selection.activeTab = adapter
+        selection.activeTab = adapter ?? NowPlayingNativeTabAdapter(client: client ?? makeClient())
         return selection
     }
 
     func testRoutesNativeNextThroughMediaRemote() {
         let routing = FakeRouting()
-        routing.client = makeClient()
+        let client = makeClient()
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performNext(with: selection))
         XCTAssertEqual(routing.commands.count, 1)
@@ -112,11 +95,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testNextFallsBackToFifteenSecondSkipWhenNextTrackIsUnsupported() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 13, name: "SkipFifteenSeconds", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performNext(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 13)
@@ -124,11 +108,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testPreviousFallsBackToFifteenSecondRewindWhenPreviousTrackIsUnsupported() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 12, name: "GoBackFifteenSeconds", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performPrevious(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 12)
@@ -136,12 +121,13 @@ final class CommandRouterTests: XCTestCase {
 
     func testNextPrefersNextTrackOverFifteenSecondSkip() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true),
             NowPlayingCommand(identifier: 13, name: "SkipFifteenSeconds", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performNext(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 4)
@@ -149,11 +135,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testNextUsesReportedSkipForwardIdentifier() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 113, name: "SkipForward", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performNext(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 113)
@@ -161,11 +148,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testPreviousUsesReportedSkipBackwardIdentifier() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 112, name: "SkipBackward", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performPrevious(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 112)
@@ -173,11 +161,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testNextUsesSkipForwardNumberWhenNameIsMissing() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 17, name: nil, enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performNext(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 17)
@@ -185,11 +174,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testPreviousUsesSkipBackwardNumberWhenNameIsMissing() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 18, name: nil, enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performPrevious(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 18)
@@ -197,12 +187,13 @@ final class CommandRouterTests: XCTestCase {
 
     func testDisabledSkipCommandsFallBackToLegacyPath() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: false),
             NowPlayingCommand(identifier: 13, name: "SkipFifteenSeconds", enabled: false)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertFalse(router.performNext(with: selection))
         XCTAssertTrue(routing.commands.isEmpty)
@@ -210,11 +201,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testTogglePrefersReportedCommandName() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 42, name: "TogglePlayPause", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performToggle(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 42)
@@ -222,11 +214,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testToggleFallsBackToPlayWhenToggleIsUnsupported() {
         let routing = FakeRouting()
-        routing.client = makeClient(isPlaying: false, supportedCommands: [
+        let client = makeClient(isPlaying: false, supportedCommands: [
             NowPlayingCommand(identifier: 0, name: "Play", enabled: true)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performToggle(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 0)
@@ -234,9 +227,10 @@ final class CommandRouterTests: XCTestCase {
 
     func testFavoriteUsesReportedLikeIdentifier() {
         let routing = FakeRouting()
-        routing.client = makeClient()
+        let client = makeClient()
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertTrue(router.performFavorite(with: selection))
         XCTAssertEqual(routing.commands.first?.identifier, 21)
@@ -244,11 +238,12 @@ final class CommandRouterTests: XCTestCase {
 
     func testUnsupportedCommandFallsBackToLegacyPath() {
         let routing = FakeRouting()
-        routing.client = makeClient(supportedCommands: [
+        let client = makeClient(supportedCommands: [
             NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: false)
         ])
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertFalse(router.performNext(with: selection))
         XCTAssertTrue(routing.commands.isEmpty)
@@ -257,9 +252,10 @@ final class CommandRouterTests: XCTestCase {
     func testUnavailableTargetedCommandsFallBackToLegacyPath() {
         let routing = FakeRouting()
         routing.targetedCommandsAvailable = false
-        routing.client = makeClient()
+        let client = makeClient()
+        routing.client = client
         let router = CommandRouter(routing: routing)
-        let selection = makeSelection()
+        let selection = makeSelection(client: client)
 
         XCTAssertFalse(router.performNext(with: selection))
         XCTAssertTrue(routing.commands.isEmpty)

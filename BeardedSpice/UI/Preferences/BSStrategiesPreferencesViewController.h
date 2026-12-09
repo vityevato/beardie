@@ -10,15 +10,9 @@
 #import "MASPreferencesViewController.h"
 
 /////////////////////////////////////////////////////////////////////////
-#pragma mark Notifications
-
-extern NSString *const BSStrategiesPreferencesNativeAppChangedNoticiation;
-
-/////////////////////////////////////////////////////////////////////////
 #pragma mark Defaults Keys
 
 extern NSString *const BeardedSpiceActiveControllers;
-extern NSString *const BeardedSpiceActiveNativeAppControllers;
 
 extern NSString *const BeardedSpiceImportExportLastDirectory;
 
@@ -34,7 +28,6 @@ extern NSString *const StrategiesPreferencesViewController;
     
     // dictionary of user preferences
     NSMutableDictionary *userStrategies;
-    NSMutableDictionary *userNativeApps;
     
     NSString *_toolTipForCustomStrategy;
 }

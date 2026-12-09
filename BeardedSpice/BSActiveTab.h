@@ -7,7 +7,6 @@
 //
 
 #import "TabAdapter.h"
-#import "BSNativeAppTabAdapter.h"
 #import "BSWebTabAdapter.h"
 #import "MediaStrategyRegistry.h"
 #import "BSVolumeControlProtocol.h"
@@ -59,7 +58,6 @@ static inline BOOL alwaysShowNotification() {
 #pragma mark -
 
 - (BOOL)hasEqualTabAdapter:(id)tabAdapter;
-- (BOOL)isNativeAdapter;
 - (BOOL)isTabAdapter;
 - (BOOL)respondsTo:(SEL)selector;
 

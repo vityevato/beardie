@@ -4,7 +4,6 @@
 
 #import "ConfigConstants.h"
 #import "NSString+Utils.h"
-#import "BSNativeAppTabAdapter.h"
 #import "TabAdapter.h"
 #import "BSTrack.h"
 #import "runningSBApplication.h"

@@ -38,21 +38,21 @@ document records the model so a later adapter does not repeat the mistake.
    common layer once.** Every adapter should benefit from the fix; do not add a
    browser-only or adapter-only workaround.
 
-During the Now Playing transition the legacy site-specific web adapters and the
-old per-application native adapters remain in the source tree for reference but
-are not registered as player sources. The active sources are the browser
-bridge, the generic MediaRemote native players (`NowPlayingNativeTabs`) and
-Sonos.
+During the Now Playing transition the legacy site-specific web adapters remain
+in the source tree for reference but are not registered as player sources. The
+old per-application native adapters were removed in Stage 5. The active sources
+are the browser bridge, the generic MediaRemote native players
+(`NowPlayingNativeTabs`) and Sonos.
 
 ## The shared mechanism
 
 Class hierarchy:
 
 ```text
-BSNativeAppTabAdapter ───┐
-SonosTabAdapter ─────────┤
-BSWebTabAdapter ─────────┤
-BrowserBridgeTabAdapter ─┘
+NowPlayingNativeTabAdapter ─┐
+SonosTabAdapter ────────────┤
+BSWebTabAdapter ────────────┤
+BrowserBridgeTabAdapter ────┘
           │ inherit
           v
        TabAdapter
@@ -339,7 +339,6 @@ Interpretation:
 - `BeardedSpice/WebApps/BSWebTabAdapter.m`
 - `BeardedSpice/WebApps/Tabs/BSWebTabSafariAdapter.m`
 - `BeardedSpice/WebApps/Tabs/BSWebTabChromeAdapter.m`
-- `BeardedSpice/NativeApps/BSNativeAppTabAdapter.m`
 - `BeardedSpice/Sonos/SonosTabAdapter.swift`
 - `BeardedSpice/Services/BrowserBridgeTabAdapter.swift`
 - `BeardedSpice/Services/NowPlayingNativeTabAdapter.swift`
