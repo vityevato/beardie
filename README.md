@@ -4,11 +4,9 @@ At the moment I do not build releases with fixes, as there is no possibility to 
 
 # Intro
 
-Beardie is a utility that allows you to control various media players with your keyboard. It is a fork of the [BeardedSpice project](https://github.com/beardedspice/beardedspice). 
+Beardie is a utility that allows you to control various media players with your keyboard. It is a fork of the [BeardedSpice project](https://github.com/beardedspice/beardedspice).
 
-It allows you to manage web based players (*SoundCloud*, *YouTube* ... [List of supported sites to date](#supported-sites)), native application players (*Apple Music*, *Spotify* ...) and Sonos systems. 
-
-Beardie is more than just play/pause, it has some additional controls that add to the convenience. You can keep several player applications open, and several tabs of several browsers with web players, since Beardie "understands" what exactly you want to control at the moment. :) It also allows you to easily switch between running (open) players.
+It can control media playing in Chrome/Chromium and Safari through the Beardie Now Playing browser extension, native applications that publish information through the macOS Now Playing system, and Sonos systems. Beardie "understands" which player is active at the moment, so it can keep several players open and route a shortcut to the right one. It also allows you to switch between running (open) players.
 
 # Development
 
@@ -28,89 +26,54 @@ For the source map, targets, key classes and dependency rules, start with [docs/
 
 You can download the [latest release here](https://github.com/Stillness-2/beardie/releases/latest), or find a full list of all our [previously released binaries here](https://github.com/Stillness-2/beardie/releases).
 
-In order for the Beardie to control web players, you need to enable the **Enable Browser Extensions** option in the `General` tab of the Beardie Preferences (available through the menubar icon).
+To control media in a browser, install the **Beardie Now Playing** extension:
 
-![Extensions](images/exts.png)
+- **Chrome/Chromium:** install the packaged `Beardie-NowPlaying.chrome` extension. The release archive contains the unpacked extension and its zip next to the app.
+- **Safari:** the Now Playing Safari extension is delivered and installed with Beardie. Enable it in Safari settings.
 
-The Beardie will offer to install a self-signed certificate in the keychain, this certificate will be used to encrypt the exchange between the application and the extensions. The exchange takes place over the WebSockets over SSL/TLS protocol.
-
-You should also install the extension in the browser you are using.
+The `General` tab of the Beardie Preferences has a **Get Extensions...** button that opens the extension installation sheet and the browser's extension settings.
 
 ![Get Extensions](images/get_exts.png)
 
-The **Google Chrome** extension can be installed in other browsers that support extensions from the Chrome extension store, and most likely everything will work as expected. :)
+The browser bridge is controlled by the `UseBrowserBridge` preference and is enabled by default. No certificate or manual WebSocket configuration is required.
 
 ## Features
 
 ### Supports media keys
 
-Beardie supports players control with standard media keys of an Apple keyboards.
+Beardie supports player control with the standard media keys of Apple keyboards.
 
 ### Smart Mode
 
-Beardie tries to automatically guess which *player* it should control for you. When you press any Beardie shortcut or media key with Beardie open, it will automatically control the site (native app) currently playing media, if you have no playing player, it will try to control the browser tab (if it is one of our supported sites) or native player app, which is currently focused, if Beardie failed to do either, it will automatically control the first.
+Beardie tries to automatically guess which *player* it should control for you. When you press any Beardie shortcut or media key, it will automatically control the player currently playing media. If no player is playing, it will try to control the frontmost player or the player selected in the menu.
 
 ### Keyboard Shortcuts
-Beardie comes with a handy list of Keyboard Shortcuts that can be configured under the `Shortcuts` tab of the Beardie Preferences. Here is a default settings:
+
+Beardie comes with a handy list of Keyboard Shortcuts that can be configured under the `Shortcuts` tab of the Beardie Preferences. Here is a default setting:
 
 ![Keyboard Shortcuts](images/keys.png)
 
-Very usefull command is **Raise/Hide Active Player Window**. For example, you are working with a document, and you are tired of the current playlist, which is playing from the site on one of the tabs in some browser window. Press the combination and Beardie will bring up the browser window and switch to the player tab. Change the playlist and press the combination again. Beardie will take you back to the document window, while restoring the sequence of windows and tabs in the browser as it was before.
+A useful command is **Raise/Hide Active Player Window**. For example, you are working with a document and want to change the playlist playing in a browser tab. Press the combination and Beardie brings up the browser window and switches to the player tab. Change the playlist and press the combination again. Beardie takes you back to the document window and restores the previous browser window and tab.
 
-If you are like me, love music, listen to it from different sources and cannot decide on the player :), then for sure you will have several players open at the same time. For this case, there are the **Players Switching Shortcuts**. They allow you to switch between open players. If you want to "look around", then before switching, execute the **Raise/Hide Active Player Window** command to raise the current player up, then switch between the players to the desired one, while each new current player will be raised up, re-execute **Raise/Hide Active Player Window**, to get back to work.
+There are also **Players Switching Shortcuts** for switching between open players. Execute **Raise/Hide Active Player Window** to raise the current player, switch to another player, and use the command again to return to work.
 
-If the **smart mode** does not work properly, you can force the player to be active. To do this, use the **Set Active Player Window** command.
+If the smart mode does not work properly, you can force the player to be active with the **Set Active Player Window** command.
 
 ### Automatic Updates
 
 Beardie will automatically notify you when a new release is available.
 
-### Up to Date Media Strategies
+### Supported browser players
 
-First, what is a Media Strategy? This is what we call a [template](template-explained.js) with custom javascript aimed at a specific website, allowing the Beardie program to control it with the media keys.
+- **Chrome/Chromium** and browsers based on Chromium that support Chrome extensions.
+- **Safari**.
 
-Second, the Compatibility Updates option allows you to check for added or changed Media Strategies that were contributed since the last official release.
+The Now Playing extension uses the page's HTML media elements and the Media Session API, so it is not limited to a fixed list of sites. Media Session-only players such as SoundCloud are supported as well.
 
-You can also exchange strategies between users in the form of files with the extension `bsstrategy`. In the application *Preferences*, in the *Controllers* section there are corresponding *Export/Import* buttons. There is a [repository with untested strategies](https://github.com/beardedspice/BS-Strategies).
+### Supported native players
 
-### Supporting BeardedSpice Strategies
-
-Since Beardie is a fork of BeardedSpice it fully supports the strategies created for BeardedSpice. There is also a convenient add/update function from **[Unsupported BeardedSpice Strategies repository](https://github.com/beardedspice/BS-Strategies)**. Use **Unsupported Web Strategies** section in settings.
-
-![Controllers](images/str.png)
-
-### Disabling certain handlers
-From the `Controllers` preferences tab, uncheck any types of webpages that you don't want Beardie to have control over. By default, all implemented handlers are enabled.
-
-### Supported Mac OS X applications
-- [iTunes](http://www.apple.com/itunes/)
-- [Apple Music](https://www.apple.com/apple-music/) There is bug with default shortcut for next track. [Description here](docs/apple-music-app-issue.md)
-- [Apple TV](https://www.apple.com/apple-tv-app/)
-- [Apple Podcasts](https://www.apple.com/apple-podcasts/)
-- [Spotify](https://www.spotify.com/)
-- [VLC](http://www.videolan.org/vlc/)
-- [VOX](http://coppertino.com/)
-- [Downcast](http://downcast.fm/)
-- [TIDAL](http://tidal.com/download)
-- [Deezer](https://www.deezer.com/)
-- [Airfoil Satellite](https://rogueamoeba.com/airfoil/satellite/)
-- [Amazon Music](https://www.amazon.com/music/)
-- [Quod Libet](https://github.com/quodlibet/quodlibet)
-- [Swinsian](https://swinsian.com)
+Native applications are discovered through the macOS Now Playing system. They appear in Beardie when the application publishes Now Playing information and has a regular running application. Applications that do not register with the Now Playing system are not exposed.
 
 ### Supported Sonos players
-Supports [Sonos](https://www.sonos.com/) players, which are detected in local network.
 
-### Supported Browsers
-
- - [Safari](https://www.apple.com/safari/)
- - [Google Chrome](https://www.google.com/chrome/browser/desktop/) and other browsers, which support extensions for Google Chrome
- 
-
-### Supported Sites
-
-The list of supported sites often changes, the current state of affairs can be found on **[this page](docs/supported-strategies.md)**, which is automatically generated.
-
-#### Don't see your favorite site in the list?
-
-Check, may be already exists a strategy, in the [repository with untested strategies](https://github.com/beardedspice/BS-Strategies)
+Beardie supports [Sonos](https://www.sonos.com/) players detected on the local network. In the `Controllers` preferences tab you can enable or disable individual Sonos rooms.

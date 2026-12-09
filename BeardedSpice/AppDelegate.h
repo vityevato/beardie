@@ -9,21 +9,12 @@
 #import <Cocoa/Cocoa.h>
 
 #import "TabAdapter.h"
-#import "MediaStrategyRegistry.h"
 #import "BeardedSpiceHostAppProtocol.h"
-
-#import "BSMediaStrategy.h"
 
 #define APPDELEGATE     (AppDelegate *)([[NSApplication sharedApplication] delegate])
 
 @class runningSBApplication;
-@class BSStrategyVersionManager;
 @class BSActiveTab;
-@class BSStrategyWebSocketServer;
-
-/////////////////////////////////////////////////////////////////////////
-#pragma mark Defaults Keys
-extern NSString *const InUpdatingStrategiesState;
 
 /////////////////////////////////////////////////////////////////////////
 
@@ -36,11 +27,8 @@ extern BOOL accessibilityApiEnabled;
 @property (nonatomic, readonly) dispatch_queue_t workingQueue;
 @property (nonatomic, strong) BSActiveTab *activeApp;
 @property (nonatomic, readonly) NSWindowController *preferencesWindowController;
-//@property (nonatomic, strong) BSStrategyVersionManager *versionManager;
-@property (nonatomic) BOOL inUpdatingStrategiesState;
 
 - (IBAction)checkForUpdates:(id)sender;
-- (IBAction)checkForCompUpdates:(id)sender;
 - (IBAction)openPreferences:(id)sender;
 - (IBAction)clickAboutFromStatusMenu:(id)sender;
 

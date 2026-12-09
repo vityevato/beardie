@@ -13,28 +13,9 @@ echo "================================================="
 fi
 
 EXTENSIONS="${SRCROOT}/BrowserExtensions"
-EXTENSION_CHROME="${EXTENSIONS_BUILD_DIR}/Beardie.chrome"
 
 rm -Rf "${EXTENSIONS_BUILD_DIR}"
 mkdir -pv "${EXTENSIONS_BUILD_DIR}"
-
-echo " "
-echo "Prepare Google Chrome browser extension..."
-echo "-------------------------------------------------"
-rm -Rf "${EXTENSION_CHROME}"
-mkdir -pv "${EXTENSION_CHROME}"
-cp -vR "${EXTENSIONS}/chrome/" "${EXTENSION_CHROME}/" || exit 1
-cp -vR "${EXTENSIONS}/sharedFiles/shared" "${EXTENSION_CHROME}/shared"
-cp -vR "${EXTENSIONS}/sharedFiles/icon" "${EXTENSION_CHROME}/icon"
-
-echo "Apply env vars to manifest.json"
-Template=$( cat "${EXTENSION_CHROME}/manifest.json" | sed "s/\"/\\\\\"/g" )
-eval "echo \"$Template\"" > "${EXTENSION_CHROME}/manifest.json" || exit 1
-
-echo "Copy constant.js to extension folder"
-cp -fpv "${XC_CONSTANT_JS_FILE}" "${EXTENSION_CHROME}/constants.js" || exit 1
-
-/usr/bin/ditto -c -k "$EXTENSION_CHROME" "${EXTENSION_CHROME}.zip"
 
 echo " "
 echo "Prepare Now Playing Chrome extension..."

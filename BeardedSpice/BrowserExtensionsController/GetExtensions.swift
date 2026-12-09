@@ -52,7 +52,7 @@ final class GetExtensions: NSWindowController {
     // MARK: Actions
     
     @IBAction func clickOpenSafariPrefs(_ sender: Any) {
-        SFSafariApplication.showPreferencesForExtension(withIdentifier: BS_SAFARI_EXTENSION_BUNDLE_ID) { (error) in
+        SFSafariApplication.showPreferencesForExtension(withIdentifier: BS_NOWPLAYING_SAFARI_EXTENSION_BUNDLE_ID) { (error) in
             DDLogInfo("Open Safari preferences result: \(String(describing: error))")
             if error == nil {
                 DispatchQueue.main.async {
@@ -63,7 +63,7 @@ final class GetExtensions: NSWindowController {
     }
     
     @IBAction func clickOpenChromeExtensionUrl(_ sender: Any) {
-        if let url = URL(string: String(format: GetExtensions.CHROME_WEB_STORE_URL_FORMAT, BS_CHROME_EXTENSION_ID)) {
+        if let url = URL(string: String(format: GetExtensions.CHROME_WEB_STORE_URL_FORMAT, BS_CHROME_NOWPLAYING_EXTENSION_ID)) {
             let result = NSWorkspace.shared.open(url)
             DDLogInfo("Open url to Chrome Web Store result: \(result)")
             if result {

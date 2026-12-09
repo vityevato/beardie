@@ -4,29 +4,23 @@
 <dict>
 	<key>BeardedSpiceAlwaysShowNotification</key>
 	<true/>
-	<key>BeardedSpiceRemoveHeadphonesAutopause</key>
-	<true/>
-	<key>BeardedSpiceShowProgress</key>
-	<true/>
 	<key>BeardedSpiceCustomVolumeControl</key>
 	<true/>
 	<key>BeardedSpiceFirstRun</key>
 	<true/>
-	<key>BeardieBrowserExtensionsFirstRun</key>
+	<key>BeardedSpiceRemoveHeadphonesAutopause</key>
 	<true/>
-	<key>BSWebSocketServerEnabled</key>
-	<false/>
-	<key>BeardedSpiceUpdateAtLaunch</key>
-	<true/>
-	<key>SonosSupport</key>
-	<true/>
-	<key>SonosSeekOnPodcast</key>
+	<key>BeardedSpiceShowProgress</key>
 	<true/>
 	<key>SonosSeekOnLongTrack</key>
 	<true/>
-	<key>UseSystemNowPlaying</key>
+	<key>SonosSeekOnPodcast</key>
+	<true/>
+	<key>SonosSupport</key>
 	<true/>
 	<key>UseBrowserBridge</key>
+	<true/>
+	<key>UseSystemNowPlaying</key>
 	<true/>
 </dict>
 </plist>

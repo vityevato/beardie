@@ -13,7 +13,6 @@
 #pragma mark Notifications
 
 extern NSString *const GeneralPreferencesAutoPauseChangedNoticiation;
-extern NSString *const GeneralPreferencesWebSocketServerEnabledChangedNoticiation;;
 
 /////////////////////////////////////////////////////////////////////////
 #pragma mark Defaults Keys
@@ -21,28 +20,23 @@ extern NSString *const GeneralPreferencesWebSocketServerEnabledChangedNoticiatio
 extern NSString *const BeardedSpiceAlwaysShowNotification;
 extern NSString *const BeardedSpiceRemoveHeadphonesAutopause;
 extern NSString *const BeardedSpiceLaunchAtLogin;
-extern NSString *const BeardedSpiceUpdateAtLaunch;
 extern NSString *const BeardedSpiceShowProgress;
 extern NSString *const BeardedSpiceCustomVolumeControl;
-
-extern NSString *const BSWebSocketServerEnabled;
 
 /////////////////////////////////////////////////////////////////////////
 #pragma mark - GeneralPreferencesViewController
 /////////////////////////////////////////////////////////////////////////
 
-@interface GeneralPreferencesViewController : NSViewController <MASPreferencesViewController, NSTableViewDataSource, NSTableViewDelegate>
+@interface GeneralPreferencesViewController : NSViewController <MASPreferencesViewController>
 
 @property (weak) IBOutlet NSButton *firstResponderView;
-@property (weak) IBOutlet NSTextField *webSocketPortField;
-@property (weak) IBOutlet NSButton *enableBrowserExtensions;
+@property (weak) IBOutlet NSButton *getExtensionsButton;
 
 /////////////////////////////////////////////////////////////////////////
 #pragma mark Actions
 
 - (IBAction)toggleLaunchAtStartup:(id)sender;
 - (IBAction)toggleAutoPause:(id)sender;
-- (IBAction)toggleWebSocketServer:(id)sender;
 - (IBAction)toggleHideMenuBar:(id)sender;
 - (IBAction)clickGetExtensions:(id)sender;
 

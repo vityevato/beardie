@@ -16,17 +16,11 @@
 #import "BSPreferencesWindowController.h"
 #import "GeneralPreferencesViewController.h"
 #import "ShortcutsPreferencesViewController.h"
-#import "BSStrategiesPreferencesViewController.h"
 #import "NSString+Utils.h"
 #import "BSTimeout.h"
 #import "BSLaunchAtLogin.h"
 
 #import "BSActiveTab.h"
-
-#import "BSStrategyCache.h"
-#import "BSTrack.h"
-#import "BSStrategyVersionManager.h"
-#import "BSCustomStrategyManager.h"
 
 #import "runningSBApplication.h"
 
@@ -34,20 +28,10 @@
 #import "BSVolumeWindowController.h"
 #import "BSVolumeControlProtocol.h"
 
-#import "BSBrowserExtensionsController.h"
-#import "BSWebTabAdapter.h"
 
 #import "Beardie-Swift.h"
 
 #define VOLUME_RELAXING_TIMEOUT             2 //seconds
-#define AUTOUPDATE_COMPATIBILITY_INTERVAL   3600*24 // 24 hours
-
-/// The legacy site-specific web adapters and the legacy browser extension are
-/// kept in the source tree only as a reference while the universal Now Playing
-/// sources are being finished. They no longer contribute players.
-static BOOL const LegacyPlayerSourcesEnabled = NO;
-
-NSString *const InUpdatingStrategiesState = @"InUpdatingStrategiesState";
 
 typedef enum{
 
@@ -72,7 +56,6 @@ BOOL accessibilityApiEnabled = NO;
     NSUInteger _connectionGeneration;
     BOOL _terminating;
     
-    BSBrowserExtensionsController *_browserExtensionsController;
     SonosRoomsController *_sonosRoomsController;
     
     BOOL _AXAPIEnabled;
@@ -158,10 +141,6 @@ BOOL accessibilityApiEnabled = NO;
 
     self.activeApp = [BSActiveTab new];
 
-    // setup default media strategy
-    MediaStrategyRegistry *registry = [MediaStrategyRegistry singleton];
-    [registry setUserDefaults:BeardedSpiceActiveControllers];
-
     [self newConnectionToControlService];
     [BrowserBridgeService startIfEnabled];
 
@@ -175,12 +154,6 @@ BOOL accessibilityApiEnabled = NO;
     }
 #endif
 
-    self.inUpdatingStrategiesState = NO;
-    
-#if !DEBUG_STRATEGY
-    /* Check for strategy updates from the master github repo */
-    [self setAutoCompUpdates];
-#endif
 }
 
 - (void)awakeFromNib
@@ -208,10 +181,6 @@ BOOL accessibilityApiEnabled = NO;
         }
     }];
     
-    if (LegacyPlayerSourcesEnabled) {
-        _browserExtensionsController = BSBrowserExtensionsController.singleton;
-        [_browserExtensionsController start];
-    }
     _sonosRoomsController = SonosRoomsController.singleton;
 
     _updater = [AppUpdater new];
@@ -232,15 +201,6 @@ BOOL accessibilityApiEnabled = NO;
     // background (System Settings). Restart Sonos discovery on every return to
     // the app so the rooms appear without a relaunch.
     [_sonosRoomsController refresh];
-}
-
-- (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename{
-
-    [self openPreferences:self];
-    MASPreferencesWindowController *prefWin = (MASPreferencesWindowController *)(self.preferencesWindowController);
-    [prefWin selectControllerWithIdentifier:StrategiesPreferencesViewController];
-    [(BSStrategiesPreferencesViewController *)prefWin.selectedViewController importStrategyWithPath:filename];
-    return YES;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender{
@@ -283,16 +243,7 @@ BOOL accessibilityApiEnabled = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         
         //--------------------- Stop Services ---------------------------
-        BSStrategyWebSocketServer *server = self->_browserExtensionsController.webSocketServer;
-        if (server.started) {
-            
-            [server stopWithComletion:^{
-                stopControllerService();
-            }];
-        }
-        else {
-            stopControllerService();
-        }
+        stopControllerService();
         
     });
     
@@ -336,15 +287,6 @@ BOOL accessibilityApiEnabled = NO;
 
         }];
     }
-    if (LegacyPlayerSourcesEnabled
-        && [[NSUserDefaults standardUserDefaults] boolForKey:BeardieBrowserExtensionsFirstRun]) {
-        //when `first run` operations completed
-        dispatch_block_t completion = ^(){[[NSUserDefaults standardUserDefaults] setBool:NO forKey:BeardieBrowserExtensionsFirstRun];};
-        
-        dispatch_async(_workingQueue, ^{
-            [self->_browserExtensionsController firstRunPerformWithCompletion:completion];
-        });
-    }
 }
 
 /////////////////////////////////////////////////////////////////////////
@@ -352,13 +294,7 @@ BOOL accessibilityApiEnabled = NO;
 /////////////////////////////////////////////////////////////////////////
 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
-    if (NSApp.modalWindow == nil) {
-        if ( menuItem.tag == 256) {
-            return !self.inUpdatingStrategiesState;
-        }
-        return YES;
-    }
-    return NO;
+    return NSApp.modalWindow == nil;
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu{
@@ -381,12 +317,6 @@ BOOL accessibilityApiEnabled = NO;
 /////////////////////////////////////////////////////////////////////////
 #pragma mark Public properties and methods
 
-- (BOOL)inUpdatingStrategiesState {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:InUpdatingStrategiesState];
-}
-- (void)setInUpdatingStrategiesState:(BOOL)inUpdatingStrategiesState {
-    [[NSUserDefaults standardUserDefaults] setBool:inUpdatingStrategiesState forKey:InUpdatingStrategiesState];
-}
 /////////////////////////////////////////////////////////////////////////
 #pragma mark BeardedSpiceHostAppProtocol methods
 /////////////////////////////////////////////////////////////////////////
@@ -582,48 +512,6 @@ BOOL accessibilityApiEnabled = NO;
 
 - (IBAction)checkForUpdates:(id)sender {
     [_updater checkForUpdates:sender];
-}
-
-- (IBAction)checkForCompUpdates:(id)sender
-{
-    // MainMenu.xib has this menu item tag set as 256
-    NSMenuItem *item = [statusMenu itemWithTag:256];
-    // quietly exit because this shouldn't have happened...
-    if (!item)
-        return;
-    
-    self.inUpdatingStrategiesState = YES;
-    item.title = BSLocalizedString(@"Checking...", @"Menu Titles");
-    
-    BOOL checkFromMenu = (sender != self);
-    ASSIGN_WEAK(self);
-    [MediaStrategyRegistry.singleton beginChangingAvailableMediaStrategies];
-    [BSStrategyVersionManager.singleton updateStrategiesWithCompletion:^(NSArray<NSString *> *updatedNames, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            ASSIGN_STRONG(self);
-            if (error && checkFromMenu) {
-                [UIController windowWillBeVisible:error completion:^{
-                    [NSApp presentError:error];
-                    [UIController removeWindow:error];
-                }];
-            }
-            else {
-                NSString *message = [NSString stringWithFormat:BSLocalizedString(@"There were %u compatibility updates.", @"Notification Titles"), updatedNames.count];
-                
-                if (updatedNames.count){
-                    [USE_STRONG(self) sendUpdateNotificationWithString:message];
-                }
-                else if (checkFromMenu) {
-                    [USE_STRONG(self) sendUpdateNotificationWithString:message];
-                }
-                
-            }
-            
-            [MediaStrategyRegistry.singleton endChangingAvailableMediaStrategies: !checkFromMenu];
-            item.title = BSLocalizedString(@"Check for Compatibility Updates", @"Menu Titles");
-            self.inUpdatingStrategiesState = NO;
-        });
-    }];
 }
 
 - (IBAction)openPreferences:(id)sender
@@ -926,7 +814,7 @@ BOOL accessibilityApiEnabled = NO;
     {
         NSViewController *generalViewController = [GeneralPreferencesViewController new];
         NSViewController *shortcutsViewController = [ShortcutsPreferencesViewController new];
-        NSViewController *strategiesViewController = [BSStrategiesPreferencesViewController new];
+        NSViewController *strategiesViewController = [[BSStrategiesPreferencesViewController alloc] initWithNibName:@"BSStrategiesPreferencesViewController" bundle:nil];
         NSArray *controllers = @[generalViewController, shortcutsViewController, strategiesViewController];
 
         NSString *title = BSLocalizedString(@"Preferences", @"Common title for Preferences window");
@@ -1020,15 +908,6 @@ BOOL accessibilityApiEnabled = NO;
 
 }
 
-- (void)sendUpdateNotificationWithString:(NSString *)message
-{
-    [UserNotifications.singleton notifyWithCategory:UserNotificationsCategoryInfo
-                                              title:BSLocalizedString(@"Compatibility Updates", @"Notification Titles")
-                                           subtitle:message
-                                               body:nil
-                                           imageUrl:nil];
-}
-
 - (BSVWType)convertVolumeResult:(BSVolumeControlResult)volumeResult {
 
     BSVWType result = BSVWUnavailable;
@@ -1079,33 +958,15 @@ BOOL accessibilityApiEnabled = NO;
 
 }
 
-- (void)setAutoCompUpdates {
-    static dispatch_source_t updateTimer;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        updateTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-        int64_t begin = [[NSUserDefaults standardUserDefaults] boolForKey:BeardedSpiceUpdateAtLaunch] ? 0 : AUTOUPDATE_COMPATIBILITY_INTERVAL;
-        dispatch_source_set_timer(updateTimer, dispatch_time(DISPATCH_TIME_NOW, begin * NSEC_PER_SEC),
-                                  AUTOUPDATE_COMPATIBILITY_INTERVAL * NSEC_PER_SEC,
-                                  AUTOUPDATE_COMPATIBILITY_INTERVAL * NSEC_PER_SEC);
-        dispatch_source_set_event_handler(updateTimer, ^{
-            [self checkForCompUpdates:self];
-        });
-        dispatch_resume(updateTimer);
-    });
-}
-
 - (void)setNetworkTabsServicesEnabled:(BOOL)enabled {
     if (enabled) {
-        [_browserExtensionsController resume];
         [_sonosRoomsController resume];
         [_sonosRoomsController refresh];
-        DDLogInfo(@"Network tabs services resumed");
+        DDLogInfo(@"Sonos services resumed");
     }
     else {
-        [_browserExtensionsController pause];
         [_sonosRoomsController pause];
-        DDLogInfo(@"Network tabs services paused");
+        DDLogInfo(@"Sonos services paused");
     }
 }
 

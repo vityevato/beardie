@@ -39,9 +39,6 @@ required = [
     "docs/nowplaying-controller-xpc.md",
     "docs/nowplaying-election-watchdog.md",
     "docs/adapter-application-activation.md",
-    "docs/developers-guide-web.md",
-    "docs/supported-strategies.md",
-    "docs/apple-music-app-issue.md",
     ".agents/skills/beardie-ui-testing/SKILL.md",
     ".agents/skills/beardie-safari-extension-testing/SKILL.md",
 ]
@@ -145,7 +142,6 @@ else:
         "BeardieLaunchAtLogin",
         "restarter",
         "beardie-nm-connector",
-        "BS-Extension",
         "NowPlayingSafari",
         "MediaRemoteAdapter",
         "Prepare Extensions",

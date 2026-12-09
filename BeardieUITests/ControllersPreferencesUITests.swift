@@ -21,6 +21,10 @@ final class ControllersPreferencesUITests: BeardieUITestCase {
                       "The Controllers table did not appear")
         XCTAssertFalse(window.staticTexts["Native"].firstMatch.exists,
                        "The legacy native controller group should not be present")
+        XCTAssertFalse(window.staticTexts["Web"].firstMatch.exists,
+                       "The legacy web strategy group should not be present")
+        XCTAssertFalse(window.staticTexts["Unsupported Web Strategies"].firstMatch.exists,
+                       "The unsupported strategies section should not be present")
 
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertNotNil(saveScreenshot("controllers-pane", of: window))

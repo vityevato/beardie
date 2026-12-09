@@ -13,7 +13,6 @@ Detailed documents:
 - [XPC controller structure and lifecycle](nowplaying-controller-xpc.md)
 - [Election transactions and recovery](nowplaying-election-watchdog.md)
 - [Application activation and tab adapters](adapter-application-activation.md)
-- [Writing legacy web strategies](developers-guide-web.md)
 
 ## How to use this document
 
@@ -35,14 +34,13 @@ the same change that changes the class.
 
 | Target | Kind | Responsibility |
 |---|---|---|
-| `Beardie` | Main application (`LSUIElement`) | Status menu, Preferences, player selection, browser bridge, Sonos, legacy strategy runtime, XPC client |
+| `Beardie` | Main application (`LSUIElement`) | Status menu, Preferences, player selection, browser bridge, Sonos, XPC client |
 | `BeardieControllers` | XPC service | Media keys, global shortcuts, volume, headphone events, Now Playing/MediaRemote execution |
-| `BeardieTests` | Unit-test bundle | Tests in `BeardedSpiceTests/` for strategies, bridge, routing and Now Playing |
+| `BeardieTests` | Unit-test bundle | Tests in `BeardedSpiceTests/` for bridge, routing and Now Playing |
 | `BeardieUITests` | XCUITest bundle | Local-only UI tests and screenshot capture for Preferences |
 | `BeardieLaunchAtLogin` | Login item helper | Registers and launches Beardie at login |
 | `restarter` | Helper executable | Relaunches the application during update/restart flows |
 | `beardie-nm-connector` | Native messaging host | Chrome/Chromium native messaging bridge for the browser extension |
-| `BS-Extension` | Legacy browser-extension target | Legacy web-strategy extension resources |
 | `NowPlayingSafari` | Safari Web Extension appex | Modern Now Playing extension for Safari |
 | `MediaRemoteAdapter` | Framework target | Vendored MediaRemote helper built from `Vendor/MediaRemoteAdapter` |
 | `Prepare Extensions`, `Build Extensions`, `prepare-build` | Build/tooling targets | Generate constants, stage and embed browser extension resources |
@@ -54,7 +52,6 @@ Beardie.app
   ├─ status menu, Preferences, player selection
   ├─ BrowserBridgeService ◀── WebSocket/native messaging ── Chrome / Safari extension
   ├─ SonosRoomsController ── SSDP/RxSonosLib ── Sonos speakers
-  ├─ legacy strategy runtime (disabled as a player source)
   └─ NowPlayingXPCClient ── XPC ── BeardieControllers.xpc
                                         ├─ NowPlayingService ── MediaRemoteAdapterRunner ── perl ── MediaRemote
                                         ├─ ElectionController
@@ -77,14 +74,11 @@ it is loaded only by the XPC-side adapter runner.
 | [`BeardedSpice/Services/`](../BeardedSpice/Services) | Browser bridge, player adapters, command routing, Now Playing XPC facade, shortcuts and updater |
 | [`BeardedSpice/Sonos/`](../BeardedSpice/Sonos) | SSDP discovery, room/group state and Sonos player adapter |
 | [`BeardedSpice/UI/Preferences/`](../BeardedSpice/UI/Preferences) | Preferences window and General/Controllers/Shortcuts panes |
-| [`BeardedSpice/BrowserExtensionsController/`](../BeardedSpice/BrowserExtensionsController) | Extension install/status UI, native messaging manifest and legacy strategy WebSocket lifecycle |
-| [`BeardedSpice/WebApps/`](../BeardedSpice/WebApps) | Legacy web strategies, strategy cache/registry and legacy browser tab adapters; kept for reference |
-| [`BeardedSpice/MediaStrategies/`](../BeardedSpice/MediaStrategies) | Bundled legacy JavaScript strategies |
+| [`BeardedSpice/BrowserExtensionsController/`](../BeardedSpice/BrowserExtensionsController) | Extension install sheet and native messaging manifest |
 | [`BeardedSpiceControllers/`](../BeardedSpiceControllers) | XPC service: protocol implementation, media keys, shortcuts, volume, headphone, MediaRemote and election controller |
 | [`SharedComponents/`](../SharedComponents) | XPC protocols, shared resources, browser bridge models, Now Playing models/parser/caches |
 | [`BrowserExtensions/nowplaying/`](../BrowserExtensions/nowplaying) | Modern Chrome/Safari extension: page media discovery, Media Session, bridge state and commands |
-| [`BrowserExtensions/chrome/`](../BrowserExtensions/chrome), [`BrowserExtensions/sharedFiles/`](../BrowserExtensions/sharedFiles) | Legacy web-strategy extension resources |
-| [`BeardedSpiceTests/`](../BeardedSpiceTests) | Unit tests for strategies, browser bridge, command routing and Now Playing |
+| [`BeardedSpiceTests/`](../BeardedSpiceTests) | Unit tests for browser bridge, command routing and Now Playing |
 | [`BeardieUITests/`](../BeardieUITests) | Local UI capture tests and Preferences smoke tests |
 | [`BeardieLaunchAtLogin/`](../BeardieLaunchAtLogin), [`restarter/`](../restarter), [`beardie-nm-connector/`](../beardie-nm-connector) | Login helper, relaunch helper and Chrome native messaging host |
 | [`Utils/`](../Utils) | Generic Objective-C helpers shared inside the app |
@@ -96,11 +90,11 @@ it is loaded only by the XPC-side adapter runner.
 
 | Component | Responsibility | Key dependencies | Used by |
 |---|---|---|---|
-| [`AppDelegate`](../BeardedSpice/AppDelegate.m) | App lifecycle, status menu, composing `playerTabs`, player selection and command entry points | `BSActiveTab`, `TabAdapter`, `NowPlayingCoordinator`, `BrowserBridgeService`, `SonosRoomsController`, Preferences registries | Application runtime, AppleScript support |
-| [`BSActiveTab`](../BeardedSpice/BSActiveTab.m) | Stores the selected adapter, dispatches toggle/next/previous/favorite, shows notifications | `TabAdapter`, `CommandRouter`, `MediaStrategyRegistry`, `BSVolumeControlProtocol` | `AppDelegate` |
+| [`AppDelegate`](../BeardedSpice/AppDelegate.m) | App lifecycle, status menu, composing `playerTabs`, player selection and command entry points | `BSActiveTab`, `TabAdapter`, `NowPlayingCoordinator`, `BrowserBridgeService`, `SonosRoomsController`, Preferences controllers | Application runtime, AppleScript support |
+| [`BSActiveTab`](../BeardedSpice/BSActiveTab.m) | Stores the selected adapter, dispatches toggle/next/previous/favorite, shows notifications | `TabAdapter`, `CommandRouter`, `BSVolumeControlProtocol` | `AppDelegate` |
 | [`TabAdapter`](../BeardedSpice/TabAdapter.h) | Common player contract: metadata, playback state, activation, tab toggle and volume hooks | `runningSBApplication`, `BSTrack` | All player adapters |
 | [`runningSBApplication`](../BeardedSpice/runningSBApplication.m) | Activation/deactivation of the owning application, KVO on `isActive`, previous-app restore | AppKit, `NSRunningApplication` | `TabAdapter` and bridge/native players |
-| [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | Routes a command to the bridge, a targeted MediaRemote transaction, or the legacy adapter path | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting` | `BSActiveTab`, bridge/native adapters |
+| [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | Routes a command to the bridge, a targeted MediaRemote transaction, or the adapter fallback path | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting` | `BSActiveTab`, bridge/native adapters |
 | [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
 | [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
 | `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` | `BrowserBridgeService`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
@@ -116,13 +110,11 @@ it is loaded only by the XPC-side adapter runner.
 | [`NowPlayingService`](../BeardedSpiceControllers/NowPlayingService.swift) | MediaRemote client snapshots, health, command execution and caches | `MediaRemoteAdapterRunner`, `ElectionController`, shared Now Playing models | XPC protocol object |
 | [`ElectionController`](../BeardedSpiceControllers/ElectionController.swift) | Serialized election override transactions, targeted commands, pause-others and recovery | `MediaRemoteAdapterRunner`, shared models | `NowPlayingService` |
 | [`MediaRemoteAdapterRunner`](../BeardedSpiceControllers/MediaRemoteAdapterRunner.swift) | Runs the vendored Perl/MediaRemote adapter process with a timeout | `perl`, `MediaRemoteAdapter` resources | `NowPlayingService`, `ElectionController` |
-| [`BSBrowserExtensionsController`](../BeardedSpice/BrowserExtensionsController/BSBrowserExtensionsController.m) | Extension install/status UI and legacy strategy WebSocket lifecycle | Legacy `BSStrategyWebSocketServer`, WebKit/Safari services | `AppDelegate`, Preferences |
-| `BSStrategyWebSocketServer`, `MediaStrategyRegistry`, `BSStrategyCache`, `BSMediaStrategy` | Load, validate, store and enable bundled/custom legacy web strategies; serve the legacy extension bridge | JavaScript strategy files, `BSPredicateToJS`, defaults | Controllers UI, legacy web tabs |
+| [`BSBrowserExtensionsController`](../BeardedSpice/BrowserExtensionsController/BSBrowserExtensionsController.swift) | Opens the browser-extension install sheet | `GetExtensions`, Preferences window | General Preferences |
 | `AppTabKeyEventTap`, `BSShortcuts`, `AppUpdater`, `UserNotifications` | Support services: recorder Tab interception, shortcut serialization, Sparkle updates and user notifications | CoreGraphics, KeyboardShortcuts, Sparkle, UserNotifications | AppDelegate, Preferences, Shortcuts pane |
-| [`BSStrategiesPreferencesViewController`](../BeardedSpice/UI/Preferences/BSStrategiesPreferencesViewController.m) | Controllers table: Sonos rooms, legacy web strategy registry, import/export and enable toggles | `SonosRoomsController`, `MediaStrategyRegistry`, `BSStrategyCache` | Preferences window |
+| [`BSStrategiesPreferencesViewController`](../BeardedSpice/UI/Preferences/BSStrategiesPreferencesViewController.swift) | Controllers table: Sonos rooms and enable toggles | `SonosRoomsController`, `SonosRoom` | Preferences window |
 | [`BSPreferencesWindowController`](../BeardedSpice/UI/Preferences/BSPreferencesWindowController.m) | Preferences window, toolbar tabs and controller selection | General/Controllers/Shortcuts controllers | `AppDelegate` |
 | [`ShortcutsPreferencesViewController`](../BeardedSpice/UI/Preferences/ShortcutsPreferencesViewController.m) | Shortcut recorders and shortcut validation UI | `BSShortcuts`, `KeyboardShortcuts` | Preferences window |
-| [`MediaControllerObject`](../BeardedSpice/UI/Preferences/MediaControllerObject.m) | Row model for the Controllers table | Legacy strategy classes, Sonos room protocol | Controllers table |
 
 Shared components:
 
@@ -142,9 +134,8 @@ Additional support classes:
 | `BSVolumeControlProtocol` | Optional volume interface implemented by adapters that support it |
 | `BSAppleScriptSupport` | AppleScript command surface for the app |
 | `BSLaunchAtLogin` | Login-item registration and status |
-| `BSMediaStrategyEnableButton`, `BSShortcutRecorderView`, `EHVerticalCenteredTextField` | Preferences controls and recorder views |
-| `GetExtensions`, `ExtensionsMaintenance` | Extension install/status helpers and native messaging manifests |
-| `BSCustomStrategyManager`, `BSStrategyVersionManager` | Legacy custom-strategy import/export and compatibility updates |
+| `BSShortcutRecorderView`, `EHVerticalCenteredTextField` | Preferences controls and recorder views |
+| `GetExtensions`, `ExtensionsMaintenance` | Extension install sheet and native messaging manifests |
 | `BSHeadphoneStatusListener`, `BSShortcutEventTap` | XPC-side headphone and shortcut event helpers |
 
 ## Dependency rules
@@ -160,12 +151,10 @@ Additional support classes:
    RxSonosLib. Do not add a second SSDP path.
 5. Player sources are composed in `AppDelegate.playerTabs`. `BSActiveTab` stores
    the selection and dispatches commands; it must not select a player itself.
-6. The legacy web source is disabled as a player source:
-   `LegacyPlayerSourcesEnabled = NO` in `AppDelegate.m`. Its code and the
-   legacy browser extension remain for reference and for the legacy Controllers
-   UI until Stage 6; do not add new production dependencies on those adapters.
-   The per-application native adapters were removed in Stage 5; native players
-   come only from `NowPlayingNativeTabs`.
+6. Player sources are the browser bridge, `NowPlayingNativeTabs` and Sonos.
+   The legacy web strategies, their runtime and the legacy browser extension
+   were removed in Stage 6. The per-application native adapters were removed in
+   Stage 5.
 7. A new player type must implement `TabAdapter`, be added to the source
    composition, route its commands through `CommandRouter` where possible, and
    add selection/command tests and documentation.
@@ -189,9 +178,8 @@ hotkey / media key / menu action
       → selected TabAdapter
 ```
 
-`playerTabs` is the single composition point. The legacy web source is not
-part of it while `LegacyPlayerSourcesEnabled` is `NO`; native players always
-come from the MediaRemote client list.
+`playerTabs` is the single composition point. It contains bridge tabs,
+generic native players from the MediaRemote client list and Sonos rooms.
 
 ### Command routing
 
@@ -200,7 +188,7 @@ BSActiveTab.toggle / next / previous / favorite
   → CommandRouter
       ├─ BrowserBridgeTabAdapter → bridge `command` message → extension
       ├─ NowPlayingNativeTabAdapter → targeted MediaRemote XPC transaction
-      └─ legacy adapter method (fallback)
+      └─ TabAdapter method (fallback, Sonos)
 ```
 
 The router never changes `activeApp.activeTab`; it only delivers the command for
@@ -259,13 +247,12 @@ Preferences toolbar
   → General / Controllers / Shortcuts controller
 Controllers.viewWillAppear
   → SonosRoomsController.refresh
-  → loadMediaControllerObjects
-  → NSTableView rows (Sonos / Web)
+  → reloadRows
+  → NSTableView rows (Sonos)
 ```
 
-The Controllers table does not drive playback. It edits enable/disable state and
-Sonos room membership; the player selection reads the resulting sources. The
-web section remains until Stage 6 removes the legacy web strategies.
+The Controllers table does not drive playback. It edits Sonos room membership;
+the player selection reads the resulting sources.
 
 ## Change impact matrix
 
@@ -297,9 +284,6 @@ developer-facing version with update triggers.
 | [XPC controller structure and lifecycle](nowplaying-controller-xpc.md) | XPC service files, connections, migration state | Controller structure or lifecycle changes |
 | [Election transactions and recovery](nowplaying-election-watchdog.md) | Override transactions, targeted commands, recovery | Election, health or recovery behavior changes |
 | [Application activation and tab adapters](adapter-application-activation.md) | Raise/Hide, app activation, adding an adapter | `TabAdapter`, `runningSBApplication` or activation rules change |
-| [Writing legacy web strategies](developers-guide-web.md) | Legacy strategy format and scripts | Strategy format or legacy runtime changes |
-| [Supported web media players](supported-strategies.md) | Legacy strategy inventory | Legacy strategies are added/removed |
-| [Apple Music app issue](apple-music-app-issue.md) | Apple Music playback/AppleScript issue context | The issue is fixed or the workaround changes |
 | [`.agents/skills/beardie-ui-testing/SKILL.md`](../.agents/skills/beardie-ui-testing/SKILL.md) | UI capture, Preferences screenshots, UI tests | UI test harness, panes, identifiers or commands change |
 | [`.agents/skills/beardie-safari-extension-testing/SKILL.md`](../.agents/skills/beardie-safari-extension-testing/SKILL.md) | Safari Web Extension E2E | Safari permission flow or E2E steps change |
 
@@ -307,13 +291,9 @@ developer-facing version with update triggers.
 
 - `BrowserTargetResolver` has unit tests but is not wired into the live
   `CommandRouter` path yet. Do not describe it as the active selector.
-- Legacy web strategies are still present in the tree and in the Controllers
-  UI, but they are not player sources while `LegacyPlayerSourcesEnabled = NO`.
-  The per-application native adapters were removed in Stage 5.
-- `README.md` still contains user-facing descriptions written before the
-  MediaRemote/browser-bridge transition. The cleanup is intentionally deferred
-  until the legacy implementations are removed; until then, the feature docs
-  above are authoritative for the current behavior.
+- The per-application native adapters were removed in Stage 5; native players
+  come only from `NowPlayingNativeTabs`. Applications that do not register with
+  MediaRemote are not exposed.
 
 ## Maintenance checklist
 

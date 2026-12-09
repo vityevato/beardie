@@ -14,7 +14,6 @@ enum UITestLaunchArguments {
         "-AppleLanguages", "(en)",
         "-AppleLocale", "en_US",
         "-BeardedSpiceFirstRun", "NO",
-        "-BeardieBrowserExtensionsFirstRun", "NO",
         "-SUEnableAutomaticChecks", "NO",
         "-SUHasLaunchedBefore", "YES",
         "-BSHideStatusItem", "NO",

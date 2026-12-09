@@ -15,3 +15,5 @@
 #import "BSActiveTab.h"
 #import "NSException+Utils.h"
 #import "GeneralPreferencesViewController.h"
+#import "BSPreferencesWindowController.h"
+#import "AppDelegate.h"

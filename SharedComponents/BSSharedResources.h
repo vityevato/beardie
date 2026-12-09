@@ -22,7 +22,6 @@ extern DDLogLevel verboseLogLevel;
 
 
 extern NSString *const BeardedSpiceFirstRun;
-extern NSString *const BeardieBrowserExtensionsFirstRun;
 
 /// Posted when the user records or clears a shortcut in Preferences.
 extern NSNotificationName const BSShortcutsDidChangeNotification;

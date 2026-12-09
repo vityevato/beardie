@@ -50,9 +50,6 @@ Start with [docs/developer-architecture.md](docs/developer-architecture.md) to f
 | [docs/nowplaying-controller-xpc.md](docs/nowplaying-controller-xpc.md) | XPC controller files, connections and lifecycle | Controller structure or lifecycle changes |
 | [docs/nowplaying-election-watchdog.md](docs/nowplaying-election-watchdog.md) | Election override transactions, targeted commands and recovery | Election, health or recovery behavior changes |
 | [docs/adapter-application-activation.md](docs/adapter-application-activation.md) | Raise/Hide, application activation, adding an adapter | `TabAdapter`, `runningSBApplication` or activation rules change |
-| [docs/developers-guide-web.md](docs/developers-guide-web.md) | Legacy web strategy format and scripts | Strategy format or legacy runtime changes |
-| [docs/supported-strategies.md](docs/supported-strategies.md) | Legacy strategy inventory | Legacy strategies are added or removed |
-| [docs/apple-music-app-issue.md](docs/apple-music-app-issue.md) | Apple Music playback/AppleScript issue context | The issue is fixed or the workaround changes |
 | [.agents/skills/beardie-ui-testing/SKILL.md](.agents/skills/beardie-ui-testing/SKILL.md) | UI capture, Preferences screenshots, UI tests | UI harness, panes, identifiers or commands change |
 | [.agents/skills/beardie-safari-extension-testing/SKILL.md](.agents/skills/beardie-safari-extension-testing/SKILL.md) | Safari Web Extension E2E | Safari permission flow or E2E steps change |
 | [README.md](README.md) | User-visible features, install and build requirements | User-visible behavior, requirements, supported players or build steps change |
