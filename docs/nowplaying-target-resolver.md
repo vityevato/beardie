@@ -1,7 +1,8 @@
-# Now Playing browser players and Raise/Hide (Stage 3)
+# Now Playing browser players and Raise/Hide
 
-- Date: 2026-11-28.
-- Stage: 3 of the `beardie-nowplaying-transition-plan`.
+- Date: 2026-11-28; Stage 5 update: 2026-12-09.
+- Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
+  routing; Stage 5 removes the legacy native adapters.
 - Scope: make tabs reported by the Stage 2 browser bridge first-class players in
   the existing player selection, and use the existing **Raise/Hide Active
   Player Window** shortcut on the selected tab, whether it is playing or
@@ -63,7 +64,18 @@ targeted MediaRemote command can be used or the adapter path must run.
 
 `pauseOthers` is exposed by `ElectionController` and `CommandRouter`; it pauses
 every other playing MediaRemote client through separate transactions. No UI
-trigger is added in Stage 4; Stage 5 uses it when native adapters are removed.
+trigger is added in Stage 4; it remains available to tests and future command
+flows.
+
+## Stage 5: legacy native adapters removed
+
+Stage 5 (2026-12-09) deleted `BeardedSpice/NativeApps`: `NativeAppTabsRegistry`,
+`BSNativeAppTabsController`, `BSNativeAppTabAdapter` and the per-application
+adapters under `NativeApps/Tabs`. Native players now come only from
+`NowPlayingNativeTabs`, and `CommandRouter` has no legacy native branch. The
+Controllers pane lists Sonos rooms and the legacy web strategies; the web
+section stays until Stage 6. The legacy web strategies and extension are still
+disabled as player sources and are not part of `playerTabs`.
 
 ## Bridge tabs as players
 
@@ -122,8 +134,9 @@ for this source.
 `AppDelegate.refreshTabs` and `setActiveTabShortcut` include the bridge adapters
 next to the generic native players and Sonos rooms, so they appear in the status
 menu and participate in the normal frontmost/menu selection. The legacy
-site-specific web adapters and the old per-application native adapters are kept
-in the source tree for reference but are no longer player sources.
+site-specific web adapters are kept in the source tree for reference but are no
+longer player sources; the old per-application native adapters were removed in
+Stage 5.
 
 Before a player is selected, `AppDelegate.autoSelectTabWithForceFocused:`
 refreshes every connected bridge and the MediaRemote client list. Media
@@ -249,6 +262,11 @@ items:
     unsupported-command fallback, plain-adapter pass-through and `pauseOthers`
     selection exclusion.
 - Debug and Release builds of `Beardie` succeed.
+- Stage 5 (2026-12-09): clean Debug build of `Beardie`; `BeardieTests` 62/62;
+  Controllers capture without Sonos passed with the `Native` group absent;
+  Sonos-enabled Controllers capture passed with the `Sonos` group present.
+  `rg` finds the removed legacy native adapter names only in the Stage 5 note
+  above.
 - Chromium 138.0.7204.49 E2E with a custom profile and the packaged
   `Beardie-NowPlaying.chrome` (`UseBrowserBridge` only):
   - bridge `state` reported one media tab and one blank tab;
@@ -291,11 +309,11 @@ items:
   `TabAdapter`/`runningSBApplication` activation path. The cross-player matrix
   (browser ↔ native ↔ Sonos, browser tab A ↔ browser tab B) still needs manual
   verification.
-- Legacy site-specific web adapters and per-application native adapters are
-  disabled as player sources; their code remains in the tree for reference.
-  Browser players come from the bridge, native players from MediaRemote
-  clients. Native applications that do not register with MediaRemote are not
-  exposed.
+- Legacy site-specific web adapters are disabled as player sources; their code
+  remains in the tree until Stage 6. The per-application native adapters were
+  removed in Stage 5. Browser players come from the bridge, native players from
+  MediaRemote clients. Native applications that do not register with MediaRemote
+  are not exposed.
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.

@@ -237,10 +237,6 @@ final class CommandRouter: NSObject {
             return perform(command: command, client: native.currentClient)
         }
 
-        if let native = tab as? BSNativeAppTabAdapter {
-            return sendMediaRemoteCommand(for: command, native: native)
-        }
-
         return false
     }
 
@@ -316,24 +312,6 @@ final class CommandRouter: NSObject {
         }
         guard let bundleIdentifier = mediaRemoteBundleIdentifier(for: bridge) else {
             DDLogInfo("CommandRouter: bridge tab has no browser bundle identifier")
-            return false
-        }
-        guard let client = routing.client(matching: bundleIdentifier) else {
-            DDLogInfo("CommandRouter: no MediaRemote client for \(bundleIdentifier)")
-            return false
-        }
-        return sendMediaRemoteCommand(
-            for: command,
-            client: client,
-            bundleIdentifier: bundleIdentifier
-        )
-    }
-
-    private func sendMediaRemoteCommand(for command: RoutedCommand, native: BSNativeAppTabAdapter) -> Bool {
-        guard routing.targetedCommandsAvailable else {
-            return false
-        }
-        guard let bundleIdentifier = native.application?.bundleIdentifier else {
             return false
         }
         guard let client = routing.client(matching: bundleIdentifier) else {
@@ -488,8 +466,8 @@ final class CommandRouter: NSObject {
         if let bridge = tab as? BrowserBridgeTabAdapter {
             return bridge.bridgeBrowserBundleIdentifier
         }
-        if let native = tab as? BSNativeAppTabAdapter {
-            return native.application?.bundleIdentifier
+        if let native = tab as? NowPlayingNativeTabAdapter {
+            return native.currentClient.effectiveBundleIdentifier
         }
         return nil
     }

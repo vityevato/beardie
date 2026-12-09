@@ -80,8 +80,9 @@ open -n Beardie.app --args -UseBrowserBridge YES
 `setActiveTabShortcut` include those adapters next to the generic native
 players and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
 `BSActiveTab` selection therefore chooses bridge tabs like any other player.
-The legacy site-specific web adapters and per-application native adapters remain
-in the source tree for reference only.
+The legacy site-specific web adapters remain in the source tree for reference
+only until Stage 6. The old per-application native adapters were removed in
+Stage 5.
 
 The adapter implements `toggleTab` around a live `isActive` query. Hide runs
 only when the browser process is active and the player tab is the active tab of

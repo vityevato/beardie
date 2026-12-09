@@ -10,8 +10,6 @@
 #import "AppDelegate.h"
 @import UserNotifications;
 
-#import "BSNativeAppTabAdapter.h"
-
 #import "BSSharedResources.h"
 #import "BeardedSpiceControllersProtocol.h"
 
@@ -38,16 +36,15 @@
 
 #import "BSBrowserExtensionsController.h"
 #import "BSWebTabAdapter.h"
-#import "BSNativeAppTabsController.h"
 
 #import "Beardie-Swift.h"
 
 #define VOLUME_RELAXING_TIMEOUT             2 //seconds
 #define AUTOUPDATE_COMPATIBILITY_INTERVAL   3600*24 // 24 hours
 
-/// The legacy site-specific web adapters and per-application native adapters
-/// are kept in the source tree only as a reference while the universal Now
-/// Playing sources are being finished. They no longer contribute players.
+/// The legacy site-specific web adapters and the legacy browser extension are
+/// kept in the source tree only as a reference while the universal Now Playing
+/// sources are being finished. They no longer contribute players.
 static BOOL const LegacyPlayerSourcesEnabled = NO;
 
 NSString *const InUpdatingStrategiesState = @"InUpdatingStrategiesState";
@@ -76,7 +73,6 @@ BOOL accessibilityApiEnabled = NO;
     BOOL _terminating;
     
     BSBrowserExtensionsController *_browserExtensionsController;
-    BSNativeAppTabsController *_nativeAppTabsController;
     SonosRoomsController *_sonosRoomsController;
     
     BOOL _AXAPIEnabled;
@@ -152,7 +148,6 @@ BOOL accessibilityApiEnabled = NO;
     _workingQueue = dispatch_queue_create("com.beardedspice.working.serial", DISPATCH_QUEUE_SERIAL);
     _volumeButtonLastPressed = [NSDate date];
     
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(prefChanged:) name: BSStrategiesPreferencesNativeAppChangedNoticiation object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(prefChanged:) name: GeneralPreferencesAutoPauseChangedNoticiation object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(shortcutsDidChange:) name:BSShortcutsDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(shortcutRecordingDidChange:) name:BSShortcutRecordingDidChangeNotification object:nil];
@@ -212,10 +207,6 @@ BOOL accessibilityApiEnabled = NO;
             [self activatePlayingTab];
         }
     }];
-    
-    _nativeAppTabsController = LegacyPlayerSourcesEnabled
-        ? BSNativeAppTabsController.singleton
-        : nil;
     
     if (LegacyPlayerSourcesEnabled) {
         _browserExtensionsController = BSBrowserExtensionsController.singleton;
@@ -1163,8 +1154,6 @@ BOOL accessibilityApiEnabled = NO;
 
         [self setHeadphonesListener];
     }
-    else if ([name isEqualToString:BSStrategiesPreferencesNativeAppChangedNoticiation])
-        [self refreshKeyTapBlackList];
 }
 
 /////////////////////////////////////////////////////////////////////////
@@ -1287,11 +1276,8 @@ BOOL accessibilityApiEnabled = NO;
 
 - (void)refreshKeyTapBlackList{
 
-    NSMutableArray *keyTapBlackList = [NSMutableArray arrayWithCapacity:5];
+    NSMutableArray *keyTapBlackList = [NSMutableArray arrayWithCapacity:1];
 
-    for (Class theClass in [NativeAppTabsRegistry.singleton enabledNativeAppClasses]) {
-        [keyTapBlackList addObject:[theClass bundleId]];
-    }
     [keyTapBlackList addObject:[[NSBundle mainBundle] bundleIdentifier]];
 
     if (_connectionToService) {

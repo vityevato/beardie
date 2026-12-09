@@ -32,8 +32,7 @@ dispatch_queue_t notificationQueue(void);
 }
 
 - (BOOL)hasEqualTabAdapter:(id)tabAdapter {
-    if ([tabAdapter isKindOfClass:TabAdapter.class] ||
-        [tabAdapter isKindOfClass:BSNativeAppTabAdapter.class])
+    if ([tabAdapter isKindOfClass:TabAdapter.class])
         return [_activeTab isEqual:tabAdapter];
 
     return NO;
@@ -42,9 +41,7 @@ dispatch_queue_t notificationQueue(void);
 #pragma mark - accessors
 
 - (NSString *)displayName {
-    if ([self isNativeAdapter]) {
-        return [_activeTab.class displayName];
-    } else if ([self isSonosAdapter]) {
+    if ([self isSonosAdapter]) {
         return [(SonosTabAdapter *)_activeTab displayName];
     } else if ([self isWebAdapter]) {
         BSMediaStrategy *strategy = [(BSWebTabAdapter *)_activeTab strategy];
@@ -58,9 +55,7 @@ dispatch_queue_t notificationQueue(void);
 }
 
 - (NSString *)title {
-    if ([self isNativeAdapter]) {
-        return [_activeTab title];
-    } else if ([self isSonosAdapter]) {
+    if ([self isSonosAdapter]) {
         return [_activeTab title];
     } else if ([self isWebAdapter]){
         NSString *result;
@@ -82,10 +77,6 @@ dispatch_queue_t notificationQueue(void);
     return BSLocalizedString(@"Unknown", @"Active tab title if we do not know type of the tab.");
 }
 
-- (BOOL)isNativeAdapter {
-    return [_activeTab isKindOfClass:BSNativeAppTabAdapter.class];
-}
-
 - (BOOL)isWebAdapter {
     return [_activeTab isKindOfClass:BSWebTabAdapter.class];
 }
@@ -102,7 +93,7 @@ dispatch_queue_t notificationQueue(void);
 }
 
 - (BOOL)isTabAdapter {
-    return [_activeTab isKindOfClass:TabAdapter.class] && ![self isNativeAdapter];
+    return [_activeTab isKindOfClass:TabAdapter.class];
 }
 
 - (BOOL)respondsTo:(SEL)selector {
@@ -320,14 +311,7 @@ dispatch_queue_t notificationQueue(void);
     
     // other cases
     
-    BSTrack *track = nil;
-    if ([self isNativeAdapter]) {
-        if ([_activeTab respondsToSelector:@selector(trackInfo)]) {
-            track = [(BSNativeAppTabAdapter *)_activeTab trackInfo];
-        }
-    } else {
-        track = [_activeTab trackInfo];
-    }
+    BSTrack *track = [_activeTab trackInfo];
 
     BOOL noTrack = [NSString isNullOrEmpty:track.track];
     BOOL noArtist = [NSString isNullOrEmpty:track.artist];

@@ -8,7 +8,6 @@
 
 #import "BSStrategiesPreferencesViewController.h"
 #import "MediaStrategyRegistry.h"
-#import "NativeAppTabsRegistry.h"
 #import "MediaControllerObject.h"
 #import "BSMediaStrategyEnableButton.h"
 #import "BSMediaStrategy.h"
@@ -20,9 +19,7 @@
 #import "Beardie-Swift.h"
 
 
-NSString *const BSStrategiesPreferencesNativeAppChangedNoticiation = @"BSStrategiesPreferencesNativeAppChangedNoticiation";
 NSString *const BeardedSpiceActiveControllers = @"BeardedSpiceActiveControllers";
-NSString *const BeardedSpiceActiveNativeAppControllers = @"BeardedSpiceActiveNativeAppControllers";
 NSString *const BeardedSpiceImportExportLastDirectory = @"BeardedSpiceImportExportLastDirectory";
 NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesViewController";
 
@@ -510,15 +507,12 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
     
     // check the user defaults
     
-    NSNumber *enabled;
+    NSNumber *enabled = nil;
     if ([obj.representationObject isKindOfClass:[BSMediaStrategy class]]) {
         enabled = userStrategies[obj.name];
     }
     else if ([obj.representationObject conformsToProtocol:@protocol(SonosRoom)]) {
         enabled = @([(id<SonosRoom>)obj.representationObject enabled]);
-    }
-    else {
-        enabled = userNativeApps[obj.name];
     }
     if (!enabled || [enabled boolValue]) {
         [result setState:NSControlStateValueOn];
@@ -643,24 +637,6 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
          forKey:BeardedSpiceActiveControllers];
     } else if ([obj.representationObject conformsToProtocol:@protocol(SonosRoom)]) {
         [(id<SonosRoom>)obj.representationObject setEnabled:enabled];
-    } else {
-        // Native
-        if (enabled) {
-            [[NativeAppTabsRegistry singleton] enableNativeAppClass:obj.representationObject.class];
-        } else {
-            [[NativeAppTabsRegistry singleton] disableNativeAppClass:obj.representationObject.class];
-        }
-        // save user strategies
-        [userNativeApps setObject:@(enabled) forKey:obj.name];
-        [[NSUserDefaults standardUserDefaults]
-         setObject:userNativeApps
-         forKey:BeardedSpiceActiveNativeAppControllers];
-        
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [[NSNotificationCenter defaultCenter]
-             postNotificationName:BSStrategiesPreferencesNativeAppChangedNoticiation
-             object:self];
-        });
     }
 }
 
@@ -678,20 +654,6 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
             [mediaControllers addObject:[[MediaControllerObject alloc] initWithObject:item]];
         }
 
-    }
-    
-    theArray = [NativeAppTabsRegistry defaultNativeAppClasses];
-    if (theArray.count) {
-        
-        MediaControllerObject *obj = [MediaControllerObject new];
-        obj.isGroup = YES;
-        obj.name = BSLocalizedString(@"Native", @"General preferences - controllers table");
-        [mediaControllers addObject:obj];
-        for (Class theClass in theArray) {
-            [mediaControllers addObject:[[MediaControllerObject alloc] initWithObject:theClass]];
-        }
-        
-        userNativeApps = [NSMutableDictionary dictionaryWithDictionary:[[NSUserDefaults standardUserDefaults] dictionaryForKey:BeardedSpiceActiveNativeAppControllers]];
     }
     
     BSStrategyCache *cache = [[MediaStrategyRegistry singleton] strategyCache];

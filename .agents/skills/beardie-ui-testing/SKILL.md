@@ -151,7 +151,7 @@ The Shortcuts recorders expose stable identifiers:
 The status item is `statusItem`, and the status-menu Preferences item is `menu.preferences`. The Controllers pane uses:
 
 - `controllers.table` — the strategies/controllers table;
-- `controllers.group` — a group row (`Sonos`, `Native`, `Web`);
+- `controllers.group` — a group row (`Sonos`, `Web`);
 - `controllers.name` — the name cell of a non-group row;
 - `controllers.enabled` — the enable checkbox of a non-group row.
 

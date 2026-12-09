@@ -8,10 +8,8 @@
 
 #import <Cocoa/Cocoa.h>
 
-#import "iTunes.h"
 #import "TabAdapter.h"
 #import "MediaStrategyRegistry.h"
-#import "NativeAppTabsRegistry.h"
 #import "BeardedSpiceHostAppProtocol.h"
 
 #import "BSMediaStrategy.h"
