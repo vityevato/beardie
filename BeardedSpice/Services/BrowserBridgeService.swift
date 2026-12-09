@@ -118,20 +118,23 @@ final class BrowserBridgeService: NSObject {
         }
     }
 
+    /// True when at least one browser bridge is connected. Player selection
+    /// uses this to decide whether a fresh bridge snapshot is needed.
+    @objc static func hasActiveInstances() -> Bool {
+        !shared.activeInstances.isEmpty
+    }
+
     func hasActiveInstance(_ instanceId: String) -> Bool {
         queue.sync {
             instances[instanceId] != nil
         }
     }
 
-    /// True when the current bridge state still reports media for this tab.
-    /// Used before player selection to refresh a stale empty snapshot.
-    func hasMedia(instanceId: String, tabId: Int) -> Bool {
+    /// Number of tabs with media in one browser instance. A browser-wide
+    /// MediaRemote fallback is only safe when the browser has one media tab.
+    func mediaTabCount(instanceId: String) -> Int {
         queue.sync {
-            instances[instanceId]?
-                .tabs
-                .first { $0.tabId == tabId }?
-                .mediaTitle != nil
+            instances[instanceId]?.tabs.filter { $0.mediaTitle != nil }.count ?? 0
         }
     }
 

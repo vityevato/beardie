@@ -37,13 +37,45 @@
 - Do not update dependencies unless the task explicitly asks for it.
 - Do not commit or push without explicit user approval.
 
-## UI tests
+## Documentation map
+
+Start with [docs/developer-architecture.md](docs/developer-architecture.md) to find targets, directories, key classes and dependency rules. Use this table to reach the right detailed document by task meaning.
+
+| Document | Read when | Update when |
+|---|---|---|
+| [docs/developer-architecture.md](docs/developer-architecture.md) | You need to find a target, source directory, key class or dependency | Targets, directories, key classes, flows or dependency rules change |
+| [docs/nowplaying-target-resolver.md](docs/nowplaying-target-resolver.md) | Player selection, command routing, browser/native/Sonos player behavior | Selection, `CommandRouter`, source composition or Sonos discovery changes |
+| [docs/nowplaying-browser-bridge.md](docs/nowplaying-browser-bridge.md) | Browser bridge messages, Chrome/Safari extension lifecycle | Wire protocol, extension behavior or bridge state changes |
+| [docs/nowplaying-mediaremote-adapter.md](docs/nowplaying-mediaremote-adapter.md) | MediaRemote adapter, snapshot API, health gate | Adapter, XPC Now Playing API or health behavior changes |
+| [docs/nowplaying-controller-xpc.md](docs/nowplaying-controller-xpc.md) | XPC controller files, connections and lifecycle | Controller structure or lifecycle changes |
+| [docs/nowplaying-election-watchdog.md](docs/nowplaying-election-watchdog.md) | Election override transactions, targeted commands and recovery | Election, health or recovery behavior changes |
+| [docs/adapter-application-activation.md](docs/adapter-application-activation.md) | Raise/Hide, application activation, adding an adapter | `TabAdapter`, `runningSBApplication` or activation rules change |
+| [docs/developers-guide-web.md](docs/developers-guide-web.md) | Legacy web strategy format and scripts | Strategy format or legacy runtime changes |
+| [docs/supported-strategies.md](docs/supported-strategies.md) | Legacy strategy inventory | Legacy strategies are added or removed |
+| [docs/apple-music-app-issue.md](docs/apple-music-app-issue.md) | Apple Music playback/AppleScript issue context | The issue is fixed or the workaround changes |
+| [.agents/skills/beardie-ui-testing/SKILL.md](.agents/skills/beardie-ui-testing/SKILL.md) | UI capture, Preferences screenshots, UI tests | UI harness, panes, identifiers or commands change |
+| [.agents/skills/beardie-safari-extension-testing/SKILL.md](.agents/skills/beardie-safari-extension-testing/SKILL.md) | Safari Web Extension E2E | Safari permission flow or E2E steps change |
+| [README.md](README.md) | User-visible features, install and build requirements | User-visible behavior, requirements, supported players or build steps change |
+
+## Documentation maintenance
+
+- Treat every source change as a documentation change until proven otherwise. Before editing, identify the affected documents from the map and read them.
+- Update dependent documentation in the same iteration as the source change. Do not leave behavior described only in the old place.
+- After the change, check `README.md` and `AGENTS.md` for contradictions: features, defaults, supported players, build/test commands, target names, paths, test counts, links and disabled/legacy behavior.
+- If no documentation needs an edit, state that explicitly in the final report and explain why.
+- When adding a document, add it to the map and link it from `README.md` or `AGENTS.md` as appropriate.
+- Run `Scripts/check-docs.sh` (document links, required docs and target names) before finishing documentation-affecting changes; semantic consistency remains a manual review.
+
+## UI feedback and UI tests
 
 - UI tests live in `BeardieUITests` and run through the `BeardieUITests` scheme.
-- Load `.agents/skills/beardie-ui-testing/SKILL.md` before writing or running UI tests.
+- Load `.agents/skills/beardie-ui-testing/SKILL.md` before writing or running UI tests **and whenever a task needs to know what the app displays**: which Preferences pane is open, which rows, labels or controls are visible, whether a control is clipped, or where focus is.
+- For UI-state questions, use the UI capture harness and read the captured PNG plus the accessibility hierarchy. Do not use lldb, AppleScript/System Events, or log-only checks as a substitute for visual verification.
+- Use logs, shell and lldb for non-visual state such as network access, XPC or MediaRemote. When a task changes or verifies UI, add a UI capture for the final visual confirmation.
 - Run UI tests selectively with `-only-testing:`; they need an unlocked GUI session.
 - UI tests are local only and must not be added to CI.
 - For UI changes, capture `before`/`after` screenshots and compare them for layout, clipping and readability; pixel-perfect similarity is not required.
+- Add stable accessibility identifiers for new UI and a capture test for every pane agents need to inspect.
 
 ## Safari web extension E2E
 

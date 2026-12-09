@@ -9,6 +9,10 @@
   WebSocket, and publishes tab/media state. The Safari Web Extension target is
   built, embedded and registered; Safari end-to-end is blocked by Safari's
   signing requirements (see below).
+- Update 2026-11-29: the legacy web-strategy bridge is disabled as a player
+  source; `UseBrowserBridge` is enabled by default and the browser bridge is
+  the only browser player source. The legacy sources remain in the tree for
+  reference.
 
 ## Architecture
 
@@ -35,9 +39,9 @@ Safari Web Extension
       └─ same WebSocket bridge
 ```
 
-The legacy `BSStrategyWebSocketServer` is not used by the new bridge. It keeps
-serving the existing web strategies until Stage 6; only the native messaging
-manifest now also allows the new extension ID.
+The legacy `BSStrategyWebSocketServer` is not used by the new bridge. It is no
+longer started as a player source; only the native messaging manifest now also
+allows the new extension ID.
 
 ## App-side service
 
@@ -58,10 +62,12 @@ manifest now also allows the new extension ID.
 - exposes active bridge tabs as `BrowserBridgeTabAdapter` players through
   `NowPlayingBrowserTabs`; see the Stage 3 section below;
 - clears the published endpoint on stop and on app termination;
-- runs only when `UseBrowserBridge` is enabled (default `NO`).
+- runs when `UseBrowserBridge` is enabled (default `YES` in
+  `BeardedSpice/Defaults.plist`; the flag remains for local debugging).
 
-`UseBrowserBridge` is registered in `BeardedSpice/Defaults.plist` as `NO`.
-For local testing:
+The legacy web-strategy bridge is no longer a player source; the bridge is the
+only browser player source. For local debugging the flag can still be passed
+explicitly:
 
 ```sh
 open -n Beardie.app --args -UseBrowserBridge YES
@@ -71,23 +77,30 @@ open -n Beardie.app --args -UseBrowserBridge YES
 
 `NowPlayingBrowserTabs` converts every bridge tab with media metadata into a
 `BrowserBridgeTabAdapter`, and `AppDelegate.refreshTabs` /
-`setActiveTabShortcut` include those adapters next to legacy web tabs, native
-apps and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
+`setActiveTabShortcut` include those adapters next to the generic native
+players and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
 `BSActiveTab` selection therefore chooses bridge tabs like any other player.
+The legacy site-specific web adapters and per-application native adapters remain
+in the source tree for reference only.
 
 The adapter implements `toggleTab` around a live `isActive` query. Hide runs
-only when the browser is frontmost and the player tab is the active tab of the
-last focused browser window; otherwise the shortcut raises the player again.
-Raise records the current frontmost application (including the browser), then
-activates the browser before the extension switches the tab/window, because
-Safari can restore its last active tab when it becomes active. The extension
-re-captures the previous window and the target window's previous tab on every
-Raise, so a Raise that started in the browser replaces stale context. Hide
-restores the target tab, focuses the previous Safari window when it differs,
-and re-activates the previous application unless it is the browser. Playing or
-paused state is not a condition for Raise/Hide; it only contributes to
-selection through `isPlaying`. The full flow, paused behaviour and
-selection/matching split are described in `docs/nowplaying-target-resolver.md`.
+only when the browser process is active and the player tab is the active tab of
+the last focused browser window; otherwise the shortcut raises the player again.
+Application activation and hiding are delegated to `TabAdapter` /
+`runningSBApplication`, the same path used by native applications, Sonos and the
+legacy web adapters: Raise holds the current frontmost application and its
+focused window, waits for the `NSRunningApplication.isActive` KVO change (up to
+3 seconds), and only then switches the tab/window. Hide restores the target tab,
+focuses the previous Safari window when it differs, and returns to the held
+application and focused window. The extension re-captures the previous window
+and the target window's previous tab on every Raise, so a Raise that started in
+the browser replaces stale context. Playing or paused state is not a condition
+for Raise/Hide; it only contributes to selection through `isPlaying`. The full
+flow, paused behaviour and selection/matching split are described in
+`docs/nowplaying-target-resolver.md`.
+
+The shared application-activation model and the adapter contract are documented
+in `docs/adapter-application-activation.md`.
 
 The service also installs the native messaging manifest so the extension can
 discover the endpoint even when the legacy `BSWebSocketServerEnabled` option is
@@ -116,21 +129,32 @@ Server to client:
 - `activateTab` / `restoreTab` with tab/window ids (used by the Stage 3
   Raise/Hide flow; see `docs/nowplaying-target-resolver.md`);
 - `command` for play/pause/toggle/seek/next/previous in the content script.
+  The background sends it to the frame that reported the effective media, so
+  an empty iframe cannot answer `no-media-element` before the playing frame.
   `next`/`previous` go through a MAIN-world Media Session shim
   (`shared/mediasession-main.js`) that wraps the page's
   `navigator.mediaSession.setActionHandler`; the isolated content script and the
-  shim exchange DOM CustomEvents. Pages without handlers report failure and the
-  app may fall back to a targeted MediaRemote command.
+  shim exchange DOM CustomEvents. If the page has no handler but has an
+  audio/video element, the content script seeks that element by 15 seconds. A
+  browser-wide MediaRemote fallback is skipped when the browser has more than
+  one media tab.
 
 Timestamps in tab state are JavaScript epoch milliseconds; the Swift decoder
 uses `.millisecondsSince1970`.
+
+A tab can be exposed through `navigator.mediaSession.metadata` even when the
+page has no audio/video element. This covers players such as SoundCloud that
+use the Media Session API without a DOM media element; commands for such a tab
+go through the Media Session shim (`toggle` maps to `play`/`pause` based on
+`playbackState`).
 
 State is event-driven. A content script publishes `mediaState` once when it
 loads, then on media and visibility events (`play`, `pause`, `ended`,
 `loadedmetadata`, `durationchange`, `seeked`, `ratechange`, `volumechange`);
 there is no periodic page polling. The background also publishes on tab and
-window changes and on an explicit `getState`. The app sends `getState` when the
-status menu opens, so the player list and the selected player are refreshed at
+window changes and on an explicit `getState`. The app refreshes the bridge
+before every player selection and when the status menu opens, so a
+Media Session-only player that does not emit DOM events is still discovered at
 the moment the user acts, not on a timer.
 
 Recovery after the background page or service worker is unloaded uses
@@ -267,7 +291,16 @@ for each dev session.
     the previous window and the target window's previous tab;
   - Hide restores the target tab, focuses the previous Safari window when it
     differs, and re-activates the previous app unless it is the browser itself.
-- `BeardieTests`: 61 tests pass, including command-router skip fallbacks,
+- Chromium multi-player E2E (two windows, YouTube and SoundCloud, both playing):
+  - `state` reported both media tabs, including the Media Session-only
+    SoundCloud tab;
+  - focusing each window and pressing toggle affected only that window's
+    player;
+  - next on the frontmost SoundCloud changed only the SoundCloud track;
+  - next/previous on the frontmost YouTube seeked the video by 15 seconds and
+    left SoundCloud untouched;
+  - no browser-wide MediaRemote fallback was used with two media tabs.
+- `BeardieTests`: 62 tests pass, including command-router skip fallbacks,
   `isActive`/`configure` encoding and diagnostic parsing.
 
 ## Known limitations
@@ -281,8 +314,9 @@ for each dev session.
   see `docs/nowplaying-target-resolver.md`.
 - Content-script commands: play/pause/toggle/seek operate on the primary media
   element; next/previous invoke the page's Media Session handlers through the
-  MAIN-world shim. Site-specific actions that are not exposed as Media Session
-  handlers are not reachable generically.
+  MAIN-world shim, then seek the primary media element by 15 seconds when no
+  handler is registered. Site-specific actions that are not exposed as Media
+  Session handlers are not reachable generically.
 - Safari supports `world: "MAIN"` only for dynamically registered content
   scripts, not for the MV2 manifest used here. The background registers
   `shared/mediasession-main.js` through `browser.scripting`; Safari E2E

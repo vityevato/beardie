@@ -16,6 +16,8 @@ Requirements: macOS 27 or greater and a compatible Xcode.
 
 Dependencies are managed with Swift Package Manager. Open `Beardie.xcodeproj`, let Xcode resolve the packages, and build the `Beardie` scheme. CocoaPods and `pod install` are no longer used.
 
+For the source map, targets, key classes and dependency rules, start with [docs/developer-architecture.md](docs/developer-architecture.md). Detailed Now Playing and adapter documentation is in [docs/](docs/).
+
 # Users Guide
 
 [![Beardie](images/bs.png)](images/bs.png)

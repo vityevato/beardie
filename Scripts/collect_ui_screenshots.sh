@@ -8,15 +8,20 @@
 # git-ignored.
 #
 # Usage:
-#   Scripts/collect_ui_screenshots.sh [subfolder]
+#   Scripts/collect_ui_screenshots.sh [subfolder] [pane]
 #
 # Example:
-#   Scripts/collect_ui_screenshots.sh before
-#   Scripts/collect_ui_screenshots.sh after
+#   Scripts/collect_ui_screenshots.sh before shortcuts-pane
+#   Scripts/collect_ui_screenshots.sh controllers controllers-pane
+#   Scripts/collect_ui_screenshots.sh controllers-sonos controllers-pane-sonos
+#
+# When the pane name is omitted, the historical shortcuts-pane.png preference
+# is used. The fallback is any existing capture directory.
 
 set -e
 
 SUBDIR="${1:-latest}"
+PANE="${2:-}"
 
 case "$SUBDIR" in
     ""|.|..|*/*|*[!A-Za-z0-9._-]*)
@@ -35,11 +40,17 @@ fi
 CANDIDATES+=("$TMPDIR/BeardieUITests/latest")
 
 SRC=""
-# Prefer a directory that actually contains the pane capture. A signed
-# UI-test runner is sandboxed and writes into its container, while a stale
-# temporary directory may contain only failure diagnostics.
+# Prefer a directory that actually contains the requested pane capture. A
+# signed UI-test runner is sandboxed and writes into its container, while a
+# stale temporary directory may contain only failure diagnostics. When no pane
+# is requested, keep the historical shortcuts-pane.png preference.
 for candidate in "${CANDIDATES[@]}"; do
-    if [ -f "$candidate/shortcuts-pane.png" ]; then
+    if [ -n "$PANE" ]; then
+        if [ -f "$candidate/$PANE.png" ]; then
+            SRC="$candidate"
+            break
+        fi
+    elif [ -f "$candidate/shortcuts-pane.png" ]; then
         SRC="$candidate"
         break
     fi
@@ -65,9 +76,19 @@ mkdir -p "$REPO/.tmp/ui-screenshots"
 rm -rf "$DEST"
 mkdir -p "$DEST"
 
-# Failure diagnostics are useful for debugging, but stale failure PNGs from
-# earlier runs must not replace the current capture screenshot.
-find "$SRC" -maxdepth 1 -type f -name "*.png" ! -name "failure-*" -exec cp {} "$DEST/" \;
+# Failure diagnostics are useful for debugging, but stale failure files from
+# earlier runs must not replace the current capture. With an explicit pane,
+# copy only that pane (and its accessibility hierarchy) so older captures do
+# not leak into the result.
+if [ -n "$PANE" ]; then
+    cp "$SRC/$PANE.png" "$DEST/"
+    if [ -f "$SRC/$PANE-ax.txt" ]; then
+        cp "$SRC/$PANE-ax.txt" "$DEST/"
+    fi
+else
+    find "$SRC" -maxdepth 1 -type f -name "*.png" ! -name "failure-*" -exec cp {} "$DEST/" \;
+    find "$SRC" -maxdepth 1 -type f -name "*-ax.txt" ! -name "failure-*" -exec cp {} "$DEST/" \;
+fi
 if [ -z "$(ls -A "$DEST")" ]; then
     cp -R "$SRC/." "$DEST/"
 fi

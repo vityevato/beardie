@@ -25,8 +25,8 @@
 	<key>SonosSeekOnLongTrack</key>
 	<true/>
 	<key>UseSystemNowPlaying</key>
-	<false/>
+	<true/>
 	<key>UseBrowserBridge</key>
-	<false/>
+	<true/>
 </dict>
 </plist>

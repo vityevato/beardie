@@ -80,7 +80,7 @@ final class CommandRouter: NSObject {
         static let skipFifteenSeconds = 13
     }
 
-    private enum RoutedCommand {
+    enum RoutedCommand {
         case toggle
         case next
         case previous
@@ -152,21 +152,89 @@ final class CommandRouter: NSObject {
         return routing.pauseOthers(exceptBundleIdentifier: excluded) != nil
     }
 
+    // MARK: - Direct commands
+
+    /// Runs one targeted MediaRemote command for an already known client.
+    /// Used by the generic native adapter when it is called through
+    /// `BSActiveTab` rather than through the selection-based router methods.
+    func perform(command: RoutedCommand, client: NowPlayingClient) -> Bool {
+        guard routing.targetedCommandsAvailable else {
+            return false
+        }
+        guard let bundleIdentifier = client.effectiveBundleIdentifier else {
+            return false
+        }
+        guard let identifier = mediaRemoteCommand(for: command, client: client) else {
+            DDLogInfo(
+                "CommandRouter: no supported MediaRemote command for "
+                    + "\(routedCommandName(for: command)) on \(bundleIdentifier); "
+                    + "available: \(availableCommands(client))"
+            )
+            return false
+        }
+        return sendMediaRemoteCommand(identifier, to: bundleIdentifier)
+    }
+
+    /// Explicit pause for the generic native adapter. A paused client is
+    /// already in the desired state and does not need a transaction.
+    func performPause(for client: NowPlayingClient) -> Bool {
+        guard routing.targetedCommandsAvailable else {
+            return false
+        }
+        guard let bundleIdentifier = client.effectiveBundleIdentifier else {
+            return false
+        }
+        guard client.isPlaying else {
+            return true
+        }
+        let identifier = client.commandIdentifier(named: "Pause")
+            ?? (client.supportsCommand(identifier: MediaCommand.pause) == false
+                ? nil
+                : MediaCommand.pause)
+        guard let identifier else {
+            return false
+        }
+        return sendMediaRemoteCommand(identifier, to: bundleIdentifier)
+    }
+
+    /// Runs a command for the selected bridge tab. The page is tried first;
+    /// MediaRemote is the fallback when the page has no transport. Used by
+    /// `BrowserBridgeTabAdapter` when `BSActiveTab` calls the adapter directly.
+    func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        if sendBridgeCommand(bridge: bridge, command: command) {
+            return true
+        }
+        DDLogInfo(
+            "CommandRouter: bridge \(routedCommandName(for: command)) "
+                + "unavailable, trying MediaRemote"
+        )
+        return sendMediaRemoteCommand(for: command, bridge: bridge)
+    }
+
+    /// Explicit pause for the bridge tab. A browser-wide MediaRemote pause is
+    /// only safe when the browser has one media tab.
+    func performPause(for bridge: BrowserBridgeTabAdapter) -> Bool {
+        if sendBridgeCommand(named: "pause", bridge: bridge) {
+            return true
+        }
+        guard
+            BrowserBridgeService.shared.mediaTabCount(instanceId: bridge.bridgeInstanceId) <= 1,
+            let client = routing.client(matching: bridge.bridgeBrowserBundleIdentifier)
+        else {
+            return false
+        }
+        return performPause(for: client)
+    }
+
     // MARK: - Routing
 
     private func route(tab: TabAdapter, command: RoutedCommand) -> Bool {
         if let bridge = tab as? BrowserBridgeTabAdapter {
-            if sendBridgeCommand(bridge: bridge, command: command) {
-                return true
-            }
-            // The page may not expose a media element or a Media Session
-            // handler. MediaRemote can still deliver the command to the
-            // browser's elected media session.
-            DDLogInfo(
-                "CommandRouter: bridge \(routedCommandName(for: command)) "
-                    + "unavailable, trying MediaRemote"
-            )
-            return sendMediaRemoteCommand(for: command, bridge: bridge)
+            return perform(command: command, bridge: bridge)
+        }
+
+        if let native = tab as? NowPlayingNativeTabAdapter {
+            return perform(command: command, client: native.currentClient)
         }
 
         if let native = tab as? BSNativeAppTabAdapter {
@@ -180,6 +248,10 @@ final class CommandRouter: NSObject {
         guard let name = bridgeCommandName(for: command) else {
             return false
         }
+        return sendBridgeCommand(named: name, bridge: bridge)
+    }
+
+    private func sendBridgeCommand(named name: String, bridge: BrowserBridgeTabAdapter) -> Bool {
         guard BrowserBridgeService.shared.hasActiveInstance(bridge.bridgeInstanceId) else {
             return false
         }
@@ -229,6 +301,19 @@ final class CommandRouter: NSObject {
     }
 
     private func sendMediaRemoteCommand(for command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        // MediaRemote targets the browser's elected media session, not the
+        // selected bridge tab. With several media tabs that can control a
+        // different player, so keep the command inside the selected tab.
+        let mediaTabs = BrowserBridgeService.shared.mediaTabCount(
+            instanceId: bridge.bridgeInstanceId
+        )
+        guard mediaTabs <= 1 else {
+            DDLogInfo(
+                "CommandRouter: \(mediaTabs) media tabs in \(bridge.bridgeInstanceId); "
+                    + "skipping browser-wide MediaRemote fallback"
+            )
+            return false
+        }
         guard let bundleIdentifier = mediaRemoteBundleIdentifier(for: bridge) else {
             DDLogInfo("CommandRouter: bridge tab has no browser bundle identifier")
             return false

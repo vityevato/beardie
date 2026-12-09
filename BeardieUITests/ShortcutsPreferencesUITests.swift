@@ -9,6 +9,10 @@ import XCTest
 
 final class ShortcutsPreferencesUITests: BeardieUITestCase {
 
+    override var launchArguments: [String] {
+        UITestLaunchArguments.base + ["-SonosSupport", "NO"]
+    }
+
     private let recorderIdentifiers = [
         "shortcut.playPause",
         "shortcut.nextTrack",

@@ -64,7 +64,16 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
     
 }
 
+- (void)viewWillAppear {
+    [super viewWillAppear];
+    // Refresh once per opening, not on every table reload: a reset inside
+    // loadMediaControllerObjects created a notification feedback loop.
+    [SonosRoomsController.singleton refresh];
+}
+
 - (void)viewDidLoad {
+    [self.strategiesView setAccessibilityIdentifier:@"controllers.table"];
+
     // sets links
     NSAttributedString *linkString = [self.unsupportedPrefixTextField.stringValue
                                       attributedStringFromTemplateInsertingLink:@[[NSURL URLWithString:BS_UNSUPPORTED_STRATEGY_REPO_URL]]
@@ -466,6 +475,8 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
         }
         
         [result setStringValue:obj.name];
+        [result setAccessibilityIdentifier:@"controllers.group"];
+        [result setAccessibilityLabel:obj.name];
         return result;
     }
     
@@ -493,6 +504,8 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
     
     // make it a checkbox
     [result setButtonType:NSButtonTypeSwitch];
+    [result setAccessibilityIdentifier:@"controllers.enabled"];
+    [result setAccessibilityLabel:obj.name];
     //        result.refusesFirstResponder = YES;
     
     // check the user defaults
@@ -523,6 +536,8 @@ NSString *const StrategiesPreferencesViewController = @"StrategiesPreferencesVie
     
     EHVerticalCenteredTextField *result = [EHVerticalCenteredTextField new];
     result.selectable = result.editable = result.drawsBackground = result.bordered = NO;
+    [result setAccessibilityIdentifier:@"controllers.name"];
+    [result setAccessibilityLabel:obj.name];
     
     NSMutableAttributedString *name = [[NSMutableAttributedString alloc]
                                        initWithString:obj.name

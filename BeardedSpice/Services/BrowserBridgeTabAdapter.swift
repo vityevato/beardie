@@ -13,6 +13,11 @@ import Foundation
 /// selection (`autoSelectTabWithForceFocused:` / `BSActiveTab`) can choose it
 /// exactly like a native app, Sonos room or legacy web tab.
 ///
+/// Application activation and hiding are delegated to `TabAdapter` through
+/// `runningSBApplication`, the same path used by native applications, Sonos
+/// and the legacy web adapters. The adapter only owns the browser-specific
+/// tab/window switching.
+///
 /// The adapter is a player handle: `toggleTab` raises the tab and a second
 /// invocation restores the previously active tab. Playing or paused state is
 /// not a condition for Raise/Hide; it only contributes to player selection
@@ -31,9 +36,6 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     private static let stateLock = NSLock()
     private static var raisedKeys = Set<String>()
     private static var pendingKeys = Set<String>()
-    /// Keyed by browser bundle identifier, matching the old per-application
-    /// `_frontmostApp` behavior across tabs of the same browser.
-    private static var previousApps: [String: String] = [:]
 
     private let snapshotLock = NSLock()
     private var snapshot: Snapshot
@@ -67,46 +69,93 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         true
     }
 
+    /// The common application-level adapter. `TabAdapter` uses it for
+    /// activation with `holdCurrentFrontmost`, the KVO wait on
+    /// `NSRunningApplication.isActive`, and `repairFrontmost` on Hide.
+    override var application: runningSBApplication! {
+        let bundleIdentifier = withSnapshot { $0.browserBundleIdentifier }
+        guard !bundleIdentifier.isEmpty else {
+            return nil
+        }
+        return runningSBApplication.sharedApplication(forBundleIdentifier: bundleIdentifier)
+    }
+
     override func isPlaying() -> Bool {
         withSnapshot { $0.tab.playbackState?.lowercased() == "playing" }
     }
 
     override func frontmost() -> Bool {
+        // `tab.active` is true for the active tab of every window, so it
+        // cannot distinguish two browser windows with a media tab each.
+        // Selection runs on the working queue; query the extension for the
+        // tab that is active in the last focused window.
         let current = withSnapshot { $0 }
-        guard let frontmostBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
-            return false
-        }
-        return frontmostBundle == current.browserBundleIdentifier && current.tab.active
+        return liveFrontmost(current)
     }
 
     override func isActivated() -> Bool {
-        frontmost()
+        let current = withSnapshot { $0 }
+        let key = Self.key(for: current)
+        return Self.isRaised(key) && liveFrontmost(current)
     }
 
-    override func activateApp(withHoldFrontmost hold: Bool) -> Bool {
-        false
-    }
-
-    override func deactivateApp() -> Bool {
-        false
-    }
-
+    /// Switches to this tab/window without activating the application. Called
+    /// by `BSActiveTab.updateActiveTab` when Beardie changes the selected
+    /// player; the common `activateApp` path runs before this method.
     override func activateTab() -> Bool {
-        false
+        let current = withSnapshot { $0 }
+        return activateTabNow(current)
     }
 
+    /// Restores the tab/window that was active before the Raise. This is the
+    /// tab-level half of Hide; the application half is `deactivateApp`.
     override func deactivateTab() -> Bool {
-        false
+        let current = withSnapshot { $0 }
+        let key = Self.key(for: current)
+        guard Self.isRaised(key), liveFrontmost(current) else {
+            return false
+        }
+        return restoreTabNow(current, key: key)
     }
 
     override func trackInfo() -> BSTrack! {
         withSnapshot {
-            BSTrack(info: [
+            var info: [String: Any] = [
                 kBSTrackNameTrack: $0.tab.mediaTitle ?? $0.tab.title ?? "",
                 kBSTrackNameArtist: $0.tab.artist ?? "",
                 kBSTrackNameAlbum: $0.tab.album ?? ""
-            ])
+            ]
+            if let position = $0.tab.position,
+               let duration = $0.tab.duration,
+               duration > 0 {
+                info[kBSTrackNameProgress] =
+                    "\(Self.formatTime(position)) / \(Self.formatTime(duration))"
+            }
+            if let artwork = $0.tab.artworkURLs.first {
+                info[kBSTrackNameImage] = artwork
+            }
+            return BSTrack(info: info)
         }
+    }
+
+    override func toggle() -> Bool {
+        CommandRouter.shared.perform(command: .toggle, bridge: self)
+    }
+
+    override func pause() -> Bool {
+        CommandRouter.shared.performPause(for: self)
+    }
+
+    override func next() -> Bool {
+        CommandRouter.shared.perform(command: .next, bridge: self)
+    }
+
+    override func previous() -> Bool {
+        CommandRouter.shared.perform(command: .previous, bridge: self)
+    }
+
+    override func favorite() -> Bool {
+        CommandRouter.shared.perform(command: .favorite, bridge: self)
     }
 
     /// Raise when the tab is not the active frontmost tab. When it is already
@@ -115,7 +164,7 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     /// next invocation can retry.
     override func toggleTab() {
         let current = withSnapshot { $0 }
-        let key = "\(current.instanceId)#\(current.tab.tabId)"
+        let key = Self.key(for: current)
 
         Self.stateLock.lock()
         if Self.pendingKeys.contains(key) {
@@ -134,69 +183,60 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     }
 
     private func raise(current: Snapshot, key: String) {
-        let browserBundle = current.browserBundleIdentifier
         let frontmostBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
 
-        // Record the frontmost application at every Raise, including the
-        // browser itself. A later Hide restores only a different app; a value
-        // equal to the browser means "no app switch".
-        Self.stateLock.lock()
-        Self.previousApps[browserBundle] = frontmostBundle ?? browserBundle
-        Self.stateLock.unlock()
-
-        // Activate the browser before switching tabs. Safari may restore its
-        // last active tab/window when it becomes active, which would undo a
-        // tab switch performed while it was in the background.
-        Self.activateBrowserAndWait(bundleIdentifier: browserBundle)
-
+        // Use the common TabAdapter -> runningSBApplication path. It holds the
+        // current frontmost application and its focused window, sends the
+        // activation request and waits for NSRunningApplication.isActive (KVO)
+        // before returning. The return value is false when the browser was
+        // already frontmost, so it is informational rather than a success flag.
+        let activated = super.activateApp(withHoldFrontmost: true)
+        let browserActive = Self.isBrowserActive(current)
         DDLogInfo(
             "BrowserBridgeTabAdapter: raise tab \(current.tab.tabId) in \(current.instanceId) "
-                + "previousApp=\(frontmostBundle ?? "none")"
+                + "previousApp=\(frontmostBundle ?? "none") activated=\(activated) "
+                + "browserActive=\(browserActive)"
         )
-        BrowserBridgeService.shared.activateTab(
-            instanceId: current.instanceId,
-            tabId: current.tab.tabId,
-            windowId: current.tab.windowId
-        ) { success in
-            Self.complete(key: key, action: "raise", current: current, success: success)
+        guard browserActive else {
+            Self.complete(key: key, action: "raise", current: current, success: false)
+            return
         }
+
+        // Switch the tab only after the application is active: Safari may
+        // restore its last active tab/window when it becomes active, which
+        // would undo a switch performed while it was in the background.
+        let switched = activateTabNow(current)
+        Self.complete(key: key, action: "raise", current: current, success: switched)
     }
 
     private func restore(current: Snapshot, key: String) {
         DDLogInfo(
             "BrowserBridgeTabAdapter: restore tab \(current.tab.tabId) in \(current.instanceId)"
         )
-        BrowserBridgeService.shared.restoreTab(
-            instanceId: current.instanceId,
-            tabId: current.tab.tabId,
-            windowId: current.tab.windowId
-        ) { success in
-            if success {
-                Self.stateLock.lock()
-                let previousApp = Self.previousApps.removeValue(
-                    forKey: current.browserBundleIdentifier
-                )
-                Self.stateLock.unlock()
-                if let previousApp {
-                    DDLogInfo(
-                        "BrowserBridgeTabAdapter: restore previous app \(previousApp)"
-                    )
-                    if previousApp != current.browserBundleIdentifier {
-                        Self.activateApplication(bundleIdentifier: previousApp)
-                    }
-                }
-            }
-            Self.complete(key: key, action: "restore", current: current, success: success)
+        let restored = restoreTabNow(current, key: key)
+        if restored {
+            // Return to the application and focused window that were
+            // frontmost before Raise. runningSBApplication.repairFrontmost
+            // performs both steps.
+            let restoredApp = deactivateApp()
+            DDLogInfo(
+                "BrowserBridgeTabAdapter: restore previous app result=\(restoredApp)"
+            )
         }
+        Self.complete(key: key, action: "restore", current: current, success: restored)
     }
 
     /// Live check: the browser must be frontmost and the tab must be the
     /// active tab of the last focused browser window. The cached `tab.active`
     /// can lag behind an actual window/tab switch.
     private func liveFrontmost(_ current: Snapshot) -> Bool {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            == current.browserBundleIdentifier
-        else {
+        let browserFrontmost = Self.isBrowserActive(current)
+        DDLogDebug(
+            "BrowserBridgeTabAdapter: frontmost check tab \(current.tab.tabId) "
+                + "window \(current.tab.windowId) main=\(Thread.isMainThread) "
+                + "browserActive=\(browserFrontmost) cached=\(current.tab.active)"
+        )
+        guard browserFrontmost else {
             return false
         }
         if Thread.isMainThread {
@@ -213,7 +253,11 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             active = result
             semaphore.signal()
         }
-        _ = semaphore.wait(timeout: .now() + 1.0)
+        let waitResult = semaphore.wait(timeout: .now() + 1.0)
+        DDLogDebug(
+            "BrowserBridgeTabAdapter: frontmost result tab \(current.tab.tabId) "
+                + "active=\(active) timeout=\(waitResult == .timedOut)"
+        )
         return active
     }
 
@@ -229,58 +273,140 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         )
         Self.stateLock.lock()
         Self.pendingKeys.remove(key)
-        if success {
-            if action == "raise" {
-                Self.raisedKeys.insert(key)
-            } else {
-                Self.raisedKeys.remove(key)
-            }
-        }
         Self.stateLock.unlock()
     }
 
-    private static func activateBrowserAndWait(bundleIdentifier: String) {
-        guard let application = NSRunningApplication
-            .runningApplications(withBundleIdentifier: bundleIdentifier)
-            .first
-        else {
-            DDLogInfo("BrowserBridgeTabAdapter: no running browser for \(bundleIdentifier)")
-            return
+    /// Sends `activateTab` and waits for the extension ack. The tab is marked
+    /// raised only when the request succeeded and the browser is active, so a
+    /// failed application activation does not leave a false raised state.
+    private func activateTabNow(_ current: Snapshot) -> Bool {
+        let key = Self.key(for: current)
+        let acknowledged = Self.performSynchronously { completion in
+            BrowserBridgeService.shared.activateTab(
+                instanceId: current.instanceId,
+                tabId: current.tab.tabId,
+                windowId: current.tab.windowId,
+                completion: completion
+            )
         }
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleIdentifier {
-            return
-        }
-
-        DispatchQueue.main.async {
-            _ = application.activate(options: [.activateAllWindows])
-        }
-        let deadline = Date().addingTimeInterval(0.6)
-        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleIdentifier,
-              Date() < deadline {
-            usleep(15_000)
-        }
+        let browserActive = Self.isBrowserActive(current)
+        let success = acknowledged && browserActive
         DDLogInfo(
-            "BrowserBridgeTabAdapter: activate \(bundleIdentifier) "
-                + "frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")"
+            "BrowserBridgeTabAdapter: activate tab \(current.tab.tabId) in \(current.instanceId) "
+                + "ack=\(acknowledged) browserActive=\(browserActive) result=\(success)"
         )
+        if success {
+            Self.setRaised(true, key: key)
+        }
+        return success
     }
 
-    private static func activateApplication(bundleIdentifier: String) {
-        guard let application = NSRunningApplication
-            .runningApplications(withBundleIdentifier: bundleIdentifier)
+    /// Sends `restoreTab` and waits for the extension ack. A successful restore
+    /// clears the raised state; a failed one keeps it for the next attempt.
+    private func restoreTabNow(_ current: Snapshot, key: String) -> Bool {
+        let acknowledged = Self.performSynchronously { completion in
+            BrowserBridgeService.shared.restoreTab(
+                instanceId: current.instanceId,
+                tabId: current.tab.tabId,
+                windowId: current.tab.windowId,
+                completion: completion
+            )
+        }
+        DDLogInfo(
+            "BrowserBridgeTabAdapter: restore tab \(current.tab.tabId) in \(current.instanceId) "
+                + "ack=\(acknowledged)"
+        )
+        if acknowledged {
+            Self.setRaised(false, key: key)
+        }
+        return acknowledged
+    }
+
+    /// The bridge service delivers requests asynchronously on the main queue.
+    /// The TabAdapter methods that call this helper are synchronous and run on
+    /// the working queue; waiting on the main thread would deadlock until the
+    /// timeout because the completion could never run.
+    private static func performSynchronously(
+        _ request: (@escaping (Bool) -> Void) -> Void
+    ) -> Bool {
+        guard !Thread.isMainThread else {
+            DDLogError(
+                "BrowserBridgeTabAdapter: synchronous tab request on the main thread"
+            )
+            return false
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var success = false
+        request { result in
+            success = result
+            semaphore.signal()
+        }
+
+        if semaphore.wait(timeout: .now() + 3.5) == .timedOut {
+            DDLogError("BrowserBridgeTabAdapter: tab request timed out")
+            return false
+        }
+        return success
+    }
+
+    private static func key(for current: Snapshot) -> String {
+        "\(current.instanceId)#\(current.tab.tabId)"
+    }
+
+    private static func isRaised(_ key: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return raisedKeys.contains(key)
+    }
+
+    private static func setRaised(_ raised: Bool, key: String) {
+        stateLock.lock()
+        if raised {
+            raisedKeys.insert(key)
+        } else {
+            raisedKeys.remove(key)
+        }
+        stateLock.unlock()
+    }
+
+    /// The bridge instance PID is authoritative; fall back to the bundle when
+    /// the hello message did not include a PID.
+    private static func runningBrowser(_ current: Snapshot) -> NSRunningApplication? {
+        if let processIdentifier = current.processIdentifier,
+           let application = NSRunningApplication(processIdentifier: processIdentifier) {
+            return application
+        }
+        return NSRunningApplication
+            .runningApplications(withBundleIdentifier: current.browserBundleIdentifier)
             .first
-        else {
-            DDLogInfo("BrowserBridgeTabAdapter: no running app for \(bundleIdentifier)")
-            return
-        }
-        DispatchQueue.main.async {
-            _ = application.activate(options: [.activateAllWindows])
-        }
-        DDLogInfo("BrowserBridgeTabAdapter: restore previous app \(bundleIdentifier)")
+    }
+
+    private static func isBrowserActive(_ current: Snapshot) -> Bool {
+        runningBrowser(current)?.isActive ?? false
+    }
+
+    private static func formatTime(_ time: Double) -> String {
+        let total = max(0, Int(time.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     @objc var browserDisplayName: String {
         withSnapshot { $0.browserDisplayName }
+    }
+
+    /// Player-facing name for notifications and player rotation. The browser
+    /// name alone is not useful when several browser players are open; use the
+    /// site host for bridge tabs and fall back to the browser name.
+    @objc var playerDisplayName: String {
+        withSnapshot { current in
+            guard let urlString = current.tab.url,
+                  let host = URL(string: urlString)?.host,
+                  !host.isEmpty else {
+                return current.browserDisplayName
+            }
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
     }
 
     @objc var bridgeInstanceId: String {
@@ -297,17 +423,6 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     @objc var bridgeBrowserBundleIdentifier: String {
         withSnapshot { $0.browserBundleIdentifier }
-    }
-
-    /// True when the bridge service still has media for this exact tab. The
-    /// cached adapter snapshot can be stale after a state gap, so selection
-    /// must ask the service, not the adapter.
-    @objc var hasCurrentMedia: Bool {
-        let current = withSnapshot { $0 }
-        return BrowserBridgeService.shared.hasMedia(
-            instanceId: current.instanceId,
-            tabId: current.tab.tabId
-        )
     }
 
     static func pruneRaisedTabs(keeping keys: Set<String>) {

@@ -191,6 +191,40 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertNil(client.supportsCommand(identifier: 4))
     }
 
+    func testNativeAdapterExposesMediaMetadata() throws {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: "Song",
+            artist: "Artist",
+            album: "Album",
+            isPlaying: true,
+            playbackRate: 1,
+            duration: 120,
+            elapsedTime: 65,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+        let adapter = NowPlayingNativeTabAdapter(client: client)
+
+        XCTAssertEqual(adapter.title(), "Song")
+        XCTAssertEqual(adapter.displayName, "Player")
+        XCTAssertEqual(adapter.key(), "test.player")
+        XCTAssertTrue(adapter.isPlaying())
+        XCTAssertTrue(adapter.autoSelectable())
+
+        let track = try XCTUnwrap(adapter.trackInfo() as? BSTrack)
+        XCTAssertEqual(track.track, "Song")
+        XCTAssertEqual(track.artist, "Artist")
+        XCTAssertEqual(track.album, "Album")
+        XCTAssertEqual(track.progress, "1:05 / 2:00")
+    }
+
     func testCommandResultCodableRoundTrip() throws {
         let result = NowPlayingCommandResult(
             target: "test.player",
