@@ -8,7 +8,6 @@
 
 #import "BSActiveTab.h"
 #import "NSString+Utils.h"
-#import "BSMediaStrategy.h"
 #import "BSTrack.h"
 #import "runningSBApplication.h"
 #import "EHExecuteBlockDelayed.h"
@@ -23,14 +22,6 @@ dispatch_queue_t notificationQueue(void);
 
 #pragma mark - NSObject overrides
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _registry = [MediaStrategyRegistry singleton];
-    }
-    return self;
-}
-
 - (BOOL)hasEqualTabAdapter:(id)tabAdapter {
     if ([tabAdapter isKindOfClass:TabAdapter.class])
         return [_activeTab isEqual:tabAdapter];
@@ -43,9 +34,6 @@ dispatch_queue_t notificationQueue(void);
 - (NSString *)displayName {
     if ([self isSonosAdapter]) {
         return [(SonosTabAdapter *)_activeTab displayName];
-    } else if ([self isWebAdapter]) {
-        BSMediaStrategy *strategy = [(BSWebTabAdapter *)_activeTab strategy];
-        return strategy.displayName;
     } else if ([self isBridgeAdapter]) {
         return [(BrowserBridgeTabAdapter *)_activeTab playerDisplayName];
     } else if ([self isNowPlayingNativeAdapter]) {
@@ -57,18 +45,6 @@ dispatch_queue_t notificationQueue(void);
 - (NSString *)title {
     if ([self isSonosAdapter]) {
         return [_activeTab title];
-    } else if ([self isWebAdapter]){
-        NSString *result;
-        @try {
-            result = _activeTab.title;
-        } @catch (NSException *exception) {
-            DDLogError(@"Exception occured: %@", exception);
-        }
-        if ([NSString isNullOrEmpty:result]) {
-            result = BSLocalizedString(@"no-track-title", @"No tack title for tabs menu and default notification ");
-        }
-
-        return result;
     } else if ([self isBridgeAdapter]) {
         return [_activeTab title];
     } else if ([self isNowPlayingNativeAdapter]) {
@@ -77,9 +53,6 @@ dispatch_queue_t notificationQueue(void);
     return BSLocalizedString(@"Unknown", @"Active tab title if we do not know type of the tab.");
 }
 
-- (BOOL)isWebAdapter {
-    return [_activeTab isKindOfClass:BSWebTabAdapter.class];
-}
 - (BOOL)isSonosAdapter {
     return [_activeTab isKindOfClass:SonosTabAdapter.class];
 }

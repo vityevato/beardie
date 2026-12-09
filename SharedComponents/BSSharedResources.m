@@ -25,7 +25,6 @@
 
 
 NSString *const BeardedSpiceFirstRun = @"BeardedSpiceFirstRun";
-NSString *const BeardieBrowserExtensionsFirstRun = @"BeardieBrowserExtensionsFirstRun";
 
 NSNotificationName const BSShortcutsDidChangeNotification = @"BSShortcutsDidChangeNotification";
 NSNotificationName const BSShortcutRecordingDidChangeNotification = @"BSShortcutRecordingDidChangeNotification";

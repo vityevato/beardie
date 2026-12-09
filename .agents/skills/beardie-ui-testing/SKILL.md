@@ -12,6 +12,7 @@ description: Use when writing or running Beardie UI tests, capturing or inspecti
 - `BeardieUITestCase.swift` — deterministic launch arguments, opening Preferences through the status bar item, selecting a Preferences tab, screenshot and accessibility-hierarchy helpers.
 - `ShortcutsPreferencesUITests.swift` — smoke test for the nine shortcut recorders, a record/clear test for `Play/Pause`, two Tab-navigation tests (keyboard navigation off/on), and the Shortcuts-pane screenshot capture.
 - `ControllersPreferencesUITests.swift` — Controllers-pane capture (with and without Sonos), optional Sonos room check, and repeated-open smoke test.
+- `GeneralPreferencesUITests.swift` — General-pane capture and checks for the extension button and removed legacy options.
 
 ## Inspecting UI (agent feedback loop)
 
@@ -70,7 +71,27 @@ Why the flags:
 ## Controllers pane
 
 `ControllersPreferencesUITests` opens Preferences, selects the Controllers tab
-and saves `controllers-pane.png` plus `controllers-pane-ax.txt`.
+and saves `controllers-pane.png` plus `controllers-pane-ax.txt`. The pane lists
+only Sonos rooms; `Web`, `Native` and "Unsupported Web Strategies" must not
+appear.
+
+## General pane
+
+`GeneralPreferencesUITests` opens Preferences, selects the General tab and
+saves `general-pane.png` plus `general-pane-ax.txt`. It checks that the
+`Get Extensions...` button is present and that the legacy Enable Browser
+Extensions and Compatibility Updates toggles are gone.
+
+```sh
+TEST_RUNNER_UI_SCREENSHOT_DIR="$PWD/.tmp/ui-screenshots/raw" \
+xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
+  -configuration Debug -destination 'platform=OS X,arch=arm64' \
+  -derivedDataPath .tmp/ui-tests/DerivedData \
+  -only-testing:BeardieUITests/GeneralPreferencesUITests/testCaptureGeneralPane \
+  CODE_SIGNING_ALLOWED=NO \
+  GCC_PRECOMPILE_PREFIX_HEADER=NO \
+  SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
+```
 
 Unsigned layout capture with Sonos disabled:
 
@@ -110,6 +131,7 @@ A capture test saves `<pane>.png` into `UI_SCREENSHOT_DIR` (unsigned runner) or 
 Scripts/collect_ui_screenshots.sh before shortcuts-pane
 Scripts/collect_ui_screenshots.sh controllers controllers-pane
 Scripts/collect_ui_screenshots.sh controllers-sonos controllers-pane-sonos
+Scripts/collect_ui_screenshots.sh general general-pane
 ```
 
 The second argument is the pane capture name; when omitted, the collector keeps its historical `shortcuts-pane.png` preference. The result is in `.tmp/ui-screenshots/<subfolder>/`. With an explicit pane it copies only that PNG and its `-ax.txt` hierarchy; without one it copies regular capture files. Stale `failure-*` artifacts from earlier runs are ignored; failure diagnostics stay in the runner container/temp for inspection.
@@ -150,12 +172,14 @@ The Shortcuts recorders expose stable identifiers:
 
 The status item is `statusItem`, and the status-menu Preferences item is `menu.preferences`. The Controllers pane uses:
 
-- `controllers.table` — the strategies/controllers table;
-- `controllers.group` — a group row (`Sonos`, `Web`);
+- `controllers.table` — the controllers table;
+- `controllers.group` — a group row (`Sonos`);
 - `controllers.name` — the name cell of a non-group row;
 - `controllers.enabled` — the enable checkbox of a non-group row.
 
 Keep these identifiers stable; update the UI tests when a control is intentionally renamed. Use `staticTexts["Sonos"]` or the accessibility hierarchy to find Sonos rooms by their displayed names.
+
+The General pane uses `general.getExtensions` for the extension install button.
 
 ## Notes
 

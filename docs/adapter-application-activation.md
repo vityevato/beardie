@@ -3,8 +3,7 @@
 - Date: 2026-11-29.
 - Scope: how Beardie raises and hides an application behind a player, which
   layer owns that behavior, and what a tab adapter must and must not implement.
-- Applies to native applications, Sonos, legacy web tabs and the Now Playing
-  browser bridge.
+- Applies to native applications, Sonos and the Now Playing browser bridge.
 
 ## Why this document exists
 
@@ -18,9 +17,9 @@ identifier to restore the previous application. That produced:
   actually frontmost;
 - no restoration of the exact window that was focused before Raise.
 
-The common mechanism already existed and was used by native applications,
-Sonos and the legacy web adapters. The bridge adapter must use it too. This
-document records the model so a later adapter does not repeat the mistake.
+The common mechanism already existed and was used by native applications and
+Sonos. The bridge adapter must use it too. This document records the model so a
+later adapter does not repeat the mistake.
 
 ## The rules
 
@@ -38,11 +37,9 @@ document records the model so a later adapter does not repeat the mistake.
    common layer once.** Every adapter should benefit from the fix; do not add a
    browser-only or adapter-only workaround.
 
-During the Now Playing transition the legacy site-specific web adapters remain
-in the source tree for reference but are not registered as player sources. The
-old per-application native adapters were removed in Stage 5. The active sources
-are the browser bridge, the generic MediaRemote native players
-(`NowPlayingNativeTabs`) and Sonos.
+The per-application native adapters were removed in Stage 5 and the legacy
+web strategies in Stage 6. The active sources are the browser bridge, the
+generic MediaRemote native players (`NowPlayingNativeTabs`) and Sonos.
 
 ## The shared mechanism
 
@@ -51,7 +48,6 @@ Class hierarchy:
 ```text
 NowPlayingNativeTabAdapter ─┐
 SonosTabAdapter ────────────┤
-BSWebTabAdapter ────────────┤
 BrowserBridgeTabAdapter ────┘
           │ inherit
           v
@@ -66,9 +62,6 @@ BrowserBridgeTabAdapter ────┘
           v
    KVO on isActive
 ```
-
-`BSWebTabSafariAdapter` and `BSWebTabChromeAdapter` inherit `BSWebTabAdapter`;
-all other adapters listed above inherit `TabAdapter` directly.
 
 `TabAdapter` requires an `application` object:
 
@@ -151,9 +144,8 @@ override var application: runningSBApplication! {
 }
 ```
 
-For a web tab, obtain the browser bundle identifier from the extension first,
-then create the shared object. `BSWebTabAdapter` does this through its
-`bundleId` message.
+For a bridge tab, use the browser bundle identifier reported by the bridge
+instance, then create the shared object.
 
 ### 2. Delegate application activation and hiding
 
@@ -172,7 +164,7 @@ call `super` or to log:
 
 ### 3. Keep `toggleTab` browser/tab-specific
 
-The legacy web adapter uses this sequence:
+The bridge adapter uses this sequence:
 
 ```objc
 BOOL result = [self deactivateTab];   // restore the tab/window first
@@ -185,8 +177,8 @@ if (!result) {
 }
 ```
 
-The exact live-active checks can differ (the bridge uses a live `isActive`
-query to support several browser windows), but the order is important:
+The exact live-active checks differ (the bridge uses a live `isActive` query to
+support several browser windows), but the order is important:
 
 1. Activate the application.
 2. Wait until the application is actually active.
@@ -204,35 +196,25 @@ They are different layers. A successful tab switch does not prove that the
 application is frontmost, and an application activation does not switch the
 desired tab.
 
-## The legacy browser adapters are the reference
+## Browser tab/window switching
 
-The old Chrome and Safari adapters are not a different activation model. They
-are `BSWebTabAdapter` subclasses, and `BSWebTabAdapter` is a `TabAdapter`:
+The bridge adapter is a `TabAdapter` and delegates application behavior to the
+base class. It implements only the browser parts:
 
-```text
-BSWebTabSafariAdapter  ─┐
-BSWebTabChromeAdapter  ─┴→ BSWebTabAdapter → TabAdapter
-```
+- `application` — the shared `runningSBApplication` for the browser bundle
+  identifier reported by the bridge instance;
+- `activateTab` — asks the extension to activate the player tab and focus its
+  window;
+- `deactivateTab` — asks the extension to restore the tab that was active
+  before the Raise;
+- `toggleTab` — application activation followed by the tab/window switch, as
+  described above;
+- `frontmost` — application frontmost plus the extension's live active-tab
+  answer.
 
-`BSWebTabAdapter` delegates application behavior to the base class and
-implements only the browser parts:
-
-- `application` — obtains the browser bundle identifier from the extension;
-- `activateTab` — sends `activate` to the extension;
-- `deactivateTab` — sends `hide` to the extension;
-- `toggleTab` — the tab/app sequence above;
-- `frontmost` — application frontmost plus the extension's active-tab answer.
-
-`BSWebTabChromeAdapter` adds PWA/standalone handling. `BSWebTabSafariAdapter`
-adds one Safari-specific workaround: after the extension activates a tab, the
-app finds the containing Safari window by its Accessibility identifier and
-performs `AXRaise`. This is needed because `SFSafariTab.activate` activates the
-tab but does not raise a non-front Safari window.
-
-That AXRaise is **not** an application-activation mechanism and must not be used
-to compensate for a browser that is not frontmost. It is a tab/window-level
-detail of the old Safari App Extension. The current WebExtension bridge uses
-`windows.update` for the same layer and does not need that workaround for the
+The older Safari App Extension needed an Accessibility `AXRaise` workaround for
+non-front Safari windows. The current WebExtension bridge uses
+`windows.update` for that layer and does not need the workaround for the
 single-window case.
 
 ## The Now Playing bridge after the fix
@@ -283,8 +265,7 @@ The correct behavior on timeout is:
    succeeded.
 3. If a fallback is needed on a particular macOS version, add it inside
    `runningSBApplication` (for example, a LaunchServices activation fallback),
-   so native applications, Sonos, legacy web tabs and the browser bridge all
-   receive it.
+   so native applications, Sonos and the browser bridge all receive it.
 
 The KVO wait tells us whether the application actually became active. Polling
 `NSWorkspace.frontmostApplication` and trusting an extension acknowledgment does
@@ -336,9 +317,6 @@ Interpretation:
 
 - `BeardedSpice/TabAdapter.h`, `BeardedSpice/TabAdapter.m`
 - `BeardedSpice/runningSBApplication.h`, `BeardedSpice/runningSBApplication.m`
-- `BeardedSpice/WebApps/BSWebTabAdapter.m`
-- `BeardedSpice/WebApps/Tabs/BSWebTabSafariAdapter.m`
-- `BeardedSpice/WebApps/Tabs/BSWebTabChromeAdapter.m`
 - `BeardedSpice/Sonos/SonosTabAdapter.swift`
 - `BeardedSpice/Services/BrowserBridgeTabAdapter.swift`
 - `BeardedSpice/Services/NowPlayingNativeTabAdapter.swift`

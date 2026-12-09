@@ -1,18 +1,20 @@
 # Now Playing browser bridge (Stage 2)
 
 - Date: 2026-11-28.
-- Stage: 2 of the `beardie-nowplaying-transition-plan`.
+- Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
+  2026-12-10.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
-  Extension sources. The legacy web-strategy bridge and its extensions remain
-  unchanged until Stage 6.
+  Extension sources. Stage 6 removed the legacy web-strategy bridge and
+  extensions.
 - Result: Chrome MV3 connects through native messaging and a loopback
   WebSocket, and publishes tab/media state. The Safari Web Extension target is
   built, embedded and registered; Safari end-to-end is blocked by Safari's
   signing requirements (see below).
 - Update 2026-11-29: the legacy web-strategy bridge is disabled as a player
   source; `UseBrowserBridge` is enabled by default and the browser bridge is
-  the only browser player source. The legacy sources remain in the tree for
-  reference.
+  the only browser player source.
+- Update 2026-12-10: the legacy web-strategy runtime and extension were removed
+  together with the `BS-Extension` target.
 
 ## Architecture
 
@@ -39,9 +41,8 @@ Safari Web Extension
       └─ same WebSocket bridge
 ```
 
-The legacy `BSStrategyWebSocketServer` is not used by the new bridge. It is no
-longer started as a player source; only the native messaging manifest now also
-allows the new extension ID.
+The browser bridge has its own loopback WebSocket server. The legacy
+`BSStrategyWebSocketServer` and its extension were removed in Stage 6.
 
 ## App-side service
 
@@ -65,9 +66,8 @@ allows the new extension ID.
 - runs when `UseBrowserBridge` is enabled (default `YES` in
   `BeardedSpice/Defaults.plist`; the flag remains for local debugging).
 
-The legacy web-strategy bridge is no longer a player source; the bridge is the
-only browser player source. For local debugging the flag can still be passed
-explicitly:
+The bridge is the only browser player source. For local debugging the flag can
+still be passed explicitly:
 
 ```sh
 open -n Beardie.app --args -UseBrowserBridge YES
@@ -80,18 +80,17 @@ open -n Beardie.app --args -UseBrowserBridge YES
 `setActiveTabShortcut` include those adapters next to the generic native
 players and Sonos rooms. The existing `autoSelectTabWithForceFocused` /
 `BSActiveTab` selection therefore chooses bridge tabs like any other player.
-The legacy site-specific web adapters remain in the source tree for reference
-only until Stage 6. The old per-application native adapters were removed in
-Stage 5.
+The old per-application native adapters were removed in Stage 5 and the legacy
+web strategies in Stage 6.
 
 The adapter implements `toggleTab` around a live `isActive` query. Hide runs
 only when the browser process is active and the player tab is the active tab of
 the last focused browser window; otherwise the shortcut raises the player again.
 Application activation and hiding are delegated to `TabAdapter` /
-`runningSBApplication`, the same path used by native applications, Sonos and the
-legacy web adapters: Raise holds the current frontmost application and its
-focused window, waits for the `NSRunningApplication.isActive` KVO change (up to
-3 seconds), and only then switches the tab/window. Hide restores the target tab,
+`runningSBApplication`, the same path used by native applications and Sonos:
+Raise holds the current frontmost application and its focused window, waits for
+the `NSRunningApplication.isActive` KVO change (up to 3 seconds), and only then
+switches the tab/window. Hide restores the target tab,
 focuses the previous Safari window when it differs, and returns to the held
 application and focused window. The extension re-captures the previous window
 and the target window's previous tab on every Raise, so a Raise that started in
@@ -103,10 +102,9 @@ flow, paused behaviour and selection/matching split are described in
 The shared application-activation model and the adapter contract are documented
 in `docs/adapter-application-activation.md`.
 
-The service also installs the native messaging manifest so the extension can
-discover the endpoint even when the legacy `BSWebSocketServerEnabled` option is
-off. The legacy uninstall path keeps the manifest while `UseBrowserBridge` is
-enabled.
+The service installs the native messaging manifest for
+`BS_CHROME_NOWPLAYING_EXTENSION_ID`; Safari uses the app extension instead of a
+Chrome native messaging manifest.
 
 ## WebSocket protocol
 
@@ -185,8 +183,8 @@ Source: `BrowserExtensions/nowplaying/`.
   `BS_CHROME_NOWPLAYING_EXTENSION_ID` is in `Config.xcconfig` and is included
   in the native host allowed origins. The private key is not committed; keep
   it with the release secrets.
-- `Scripts/prepare-extensions.sh` produces
-  `Beardie-NowPlaying.chrome` and its zip next to the legacy extension.
+- `Scripts/prepare-extensions.sh` produces `Beardie-NowPlaying.chrome` and its
+  zip; this is the only browser extension packaged by the build.
 
 For a custom Chromium `--user-data-dir`, the native host manifest must also be
 copied to `<user-data-dir>/NativeMessagingHosts/`. The normal user profile uses
@@ -301,8 +299,10 @@ for each dev session.
   - next/previous on the frontmost YouTube seeked the video by 15 seconds and
     left SoundCloud untouched;
   - no browser-wide MediaRemote fallback was used with two media tabs.
-- `BeardieTests`: 62 tests pass, including command-router skip fallbacks,
-  `isActive`/`configure` encoding and diagnostic parsing.
+- Stage 6 (2026-12-10): the legacy web-strategy runtime, extension and
+  `BS-Extension` target were removed. `BeardieTests`: 54 tests pass, including
+  command-router skip fallbacks, `isActive`/`configure` encoding and diagnostic
+  parsing.
 
 ## Known limitations
 
@@ -329,4 +329,4 @@ for each dev session.
   not select the current player. Same-track ambiguity fails closed when the
   resolver is used; command routing follows the existing menu/frontmost
   selection.
-- The legacy web-strategy bridge and extensions are intentionally unchanged.
+- The legacy web-strategy bridge and extensions were removed in Stage 6.

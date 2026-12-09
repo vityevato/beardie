@@ -24,7 +24,6 @@ BS_BUILD = 85
 BS_CHANNEL =
 BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/appcast.xml
 BS_HOMEPAGE = https:$(XC_SPL)/github.com/Stillness-2/beardie
-BS_UNSUPPORTED_STRATEGY_REPO_URL = https:$(XC_SPL)/github.com/beardedspice/BS-Strategies
 
 
 BS_ORG_ID                                   = com.calm-apps.mac
@@ -43,20 +42,8 @@ BS_RESTARTER_BUNDLE_ID                      = $(BS_BUNDLE_ID).restarter
 BS_NATIVE_MESSAGING_CONNECTOR_NAME          = beardie-nm-connector
 BS_B_NATIVE_MESSAGING_CONNECTOR_BUNDLE_ID     = com.calm_apps.mac.beardie.nm.connector
 
-BS_SAFARI_EXTENSION_BUNDLE_ID               = $(BS_BUNDLE_ID).safari.extension
-BS_CHROME_EXTENSION_ID                      = kcbddjdbhggfejihipchloknandfnkgb
-
-BS_CHROME_EXTENSION_ID_DEV                  = hegbdmngjhblfcembcnlcpcmlhahpldl
+BS_NOWPLAYING_SAFARI_EXTENSION_BUNDLE_ID   = $(BS_BUNDLE_ID).nowplaying.safari
 BS_CHROME_NOWPLAYING_EXTENSION_ID           = gbkdkokkajlogmoiecfmbicbhkhalpog
-
-//File extension for javascript `strategy` file.
-BS_STRATEGY_EXTENSION                       = bsstrategy
-
-//Backend services
-BS_STRATEGY_JSON_URL = https:$(XC_SPL)/raw.githubusercontent.com/Stillness-2/beardie/master/BeardedSpice/MediaStrategies/manifest.json
-BS_STRATEGY_URL_FORMAT = https:$(XC_SPL)/raw.githubusercontent.com/Stillness-2/beardie/master/BeardedSpice/MediaStrategies/%@.js
-BS_UNSUPPORTED_STRATEGY_JSON_URL = https:$(XC_SPL)/raw.githubusercontent.com/beardedspice/BS-Strategies/master/manifest.json
-BS_UNSUPPORTED_STRATEGY_URL_FORMAT = https:$(XC_SPL)/raw.githubusercontent.com/beardedspice/BS-Strategies/master/%@.$(BS_STRATEGY_EXTENSION)
 
 
 BS_DEFAULT_SAFARI_BUBDLE_ID                 = com.apple.Safari
@@ -75,5 +62,5 @@ EXTENSION_BUILD_NAME = web-extensions
 EXTENSIONS_BUILD_DIR = $(BEARDIE_LOCAL_BUILD_DIR)/$(EXTENSION_BUILD_NAME)
 
 // Macro definition
-PREPROCESSOR_DEFINITIONS = $(inherited) JSC_OBJC_API_ENABLED=1
+PREPROCESSOR_DEFINITIONS = $(inherited)
 GCC_PREPROCESSOR_DEFINITIONS = $(PREPROCESSOR_DEFINITIONS)
