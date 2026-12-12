@@ -72,7 +72,7 @@ The Now Playing extension uses the page's HTML media elements and the Media Sess
 
 ### Supported native players
 
-Native applications are discovered through the macOS Now Playing system. They appear in Beardie when the application publishes Now Playing information and has a regular running application. Applications that do not register with the Now Playing system are not exposed.
+Native applications are discovered through the macOS Now Playing system. They appear in Beardie when the application is playing or publishes track metadata (title, artist or album) and has a regular running application. Applications that do not register with the Now Playing system are not exposed.
 
 ### Supported Sonos players
 

@@ -225,6 +225,144 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertEqual(track.progress, "1:05 / 2:00")
     }
 
+    func testHidesPausedClientWithoutTrackMetadata() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "com.tdesktop.Telegram#19928",
+            bundleIdentifier: "com.tdesktop.Telegram",
+            parentBundleIdentifier: nil,
+            processIdentifier: 19928,
+            displayName: "Telegram",
+            title: nil,
+            artist: nil,
+            album: nil,
+            isPlaying: false,
+            playbackRate: nil,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertFalse(client.hasTrackMetadata)
+        XCTAssertFalse(NowPlayingNativeTabs.shouldExpose(client: client))
+    }
+
+    func testExposesPausedClientWithTitle() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: "Song",
+            artist: nil,
+            album: nil,
+            isPlaying: false,
+            playbackRate: nil,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertTrue(client.hasTrackMetadata)
+        XCTAssertTrue(NowPlayingNativeTabs.shouldExpose(client: client))
+    }
+
+    func testExposesPausedClientWithArtistOrAlbumOnly() {
+        let artistOnly = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: nil,
+            artist: "Artist",
+            album: nil,
+            isPlaying: false,
+            playbackRate: nil,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+        let albumOnly = NowPlayingClient(
+            sourceIdentifier: "test.player#2",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 2,
+            displayName: "Player",
+            title: nil,
+            artist: nil,
+            album: "Album",
+            isPlaying: false,
+            playbackRate: nil,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertTrue(NowPlayingNativeTabs.shouldExpose(client: artistOnly))
+        XCTAssertTrue(NowPlayingNativeTabs.shouldExpose(client: albumOnly))
+    }
+
+    func testHidesClientWithWhitespaceOnlyMetadata() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: " \n\t ",
+            artist: "  ",
+            album: "\n",
+            isPlaying: false,
+            playbackRate: nil,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertFalse(client.hasTrackMetadata)
+        XCTAssertFalse(NowPlayingNativeTabs.shouldExpose(client: client))
+    }
+
+    func testExposesPlayingClientWithoutMetadata() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: nil,
+            artist: nil,
+            album: nil,
+            isPlaying: true,
+            playbackRate: 1,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertFalse(client.hasTrackMetadata)
+        XCTAssertTrue(NowPlayingNativeTabs.shouldExpose(client: client))
+    }
+
     func testCommandResultCodableRoundTrip() throws {
         let result = NowPlayingCommandResult(
             target: "test.player",
