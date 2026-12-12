@@ -49,6 +49,18 @@ struct NowPlayingClient: Codable, Equatable {
         artworkFingerprint != nil
     }
 
+    /// True when any track metadata field has non-whitespace content. A
+    /// registered MediaRemote client without metadata is a phantom player, not
+    /// a paused track.
+    var hasTrackMetadata: Bool {
+        [title, artist, album].contains { value in
+            guard let value else {
+                return false
+            }
+            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     /// Returns the identifier of an enabled supported command by its
     /// MediaRemote name, for example `LikeTrack`. MediaRemote command numbers
     /// differ between macOS releases, so routing prefers the reported name.
