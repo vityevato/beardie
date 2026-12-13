@@ -1,6 +1,7 @@
 # Now Playing browser players and Raise/Hide
 
-- Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10.
+- Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
+  phantom-player visibility update: 2026-12-12.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
   legacy web strategies and extension.
@@ -124,7 +125,20 @@ The source excludes:
 - browser clients and browser helpers; browsers are handled by the bridge;
 - Sonos; the Sonos adapter owns the living-room players;
 - Beardie itself, system UI agents and background-only processes;
-- clients without a running regular activation-policy application.
+- clients without a running regular activation-policy application;
+- clients that are not playing and have no track metadata: `title`,
+  `artist` and `album` are all missing or whitespace-only.
+
+A registered MediaRemote client alone does not mean the application is a
+player. Some applications, such as Telegram, keep a client registered while
+paused with no track and with Play/Pause/Toggle disabled; macOS Control Center
+does not treat them as Now Playing either. Exposing every registered client
+adds phantom players and lets player selection target an application that
+cannot respond to playback commands. The visibility rule is therefore
+`isPlaying || hasTrackMetadata`; a paused real player with a track (for example
+Spotify or Apple Music) stays in the menu, and a playing client without
+metadata stays visible. Clients hidden by the rule are dropped before the
+per-bundle dedup and are removed from the adapter cache on the next refresh.
 
 One adapter is exposed per effective bundle, even when MediaRemote reports
 several clients for the same application. Applications that do not register a

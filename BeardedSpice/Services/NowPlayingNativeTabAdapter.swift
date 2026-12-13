@@ -217,6 +217,7 @@ final class NowPlayingNativeTabs: NSObject {
             }
         )
         var bestByBundle: [String: NowPlayingClient] = [:]
+        var skippedPhantoms: Set<String> = []
 
         for client in snapshot.clients {
             guard let bundleIdentifier = client.effectiveBundleIdentifier,
@@ -230,6 +231,10 @@ final class NowPlayingNativeTabs: NSObject {
                     .runningApplications(withBundleIdentifier: bundleIdentifier)
                     .first?.activationPolicy == .regular
             else {
+                continue
+            }
+            guard shouldExpose(client: client) else {
+                skippedPhantoms.insert(normalizedBundle)
                 continue
             }
 
@@ -264,7 +269,21 @@ final class NowPlayingNativeTabs: NSObject {
             "NowPlayingNativeTabs: players=\(adapters.count) "
                 + "[\(adapters.map { $0.displayName }.joined(separator: " | "))]"
         )
+        if !skippedPhantoms.isEmpty {
+            DDLogDebug(
+                "NowPlayingNativeTabs: skipped phantom bundles=\(skippedPhantoms.count) "
+                    + "[\(skippedPhantoms.sorted().joined(separator: " | "))]"
+            )
+        }
         return adapters
+    }
+
+    /// A native client is a player only when it is playing or carries track
+    /// metadata. Some applications keep a MediaRemote client registered while
+    /// paused with no track; exposing those adds phantom players and makes
+    /// player selection target an application that cannot respond to commands.
+    static func shouldExpose(client: NowPlayingClient) -> Bool {
+        client.isPlaying || client.hasTrackMetadata
     }
 
     private static func isExcluded(bundleIdentifier: String, bridgeBundles: Set<String>) -> Bool {
