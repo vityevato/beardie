@@ -450,6 +450,18 @@ for each dev session.
   sequence logged `pause-all skipped playing=1` before the selected toggle, so
   the full two-playing-tab pause-all check remains pending. The validation path
   is unit-tested (116 tests).
+- Browser playback-state bridge (2026-12-13): `node --test
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 3/3:
+  bridged `playbackState=playing` with no element, an open shadow-root media
+  element, and the MAIN-world shim publishing playbackState with metadata.
+  After reloading Koel with the rebuilt appex, the bridge reported
+  `state ... media=2 [Kolobok 2 by neuro_stas | Law of Nature ♫ Koel by
+  unknown]`; Koel tab `#307` had `playbackState = "playing"`,
+  `position = 30.638260748663296`, `duration = 227.66933333333333`. Its matched
+  Safari client had `isPlaying = true`, `playbackRate = 1`,
+  `elapsedTime = 86.789908170700073`. The other tab `#132` (`Kolobok 2`) was
+  paused (`position = 1.8046`, `duration = 81.441`), so the multi-tab
+  pause-all was not run.
 
 ## Known limitations
 

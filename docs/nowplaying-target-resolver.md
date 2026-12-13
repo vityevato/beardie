@@ -508,6 +508,14 @@ items:
   bridged `playbackState=playing` with no element, an open shadow-root media
   element, and the MAIN-world shim publishing playbackState with metadata.
   Swift tests remain 116/116.
+- Live playback-state verification (2026-12-13, Koel reloaded with the rebuilt
+  appex): Koel tab `#307` reported `playbackState = "playing"`,
+  `position = 30.638260748663296`, `duration = 227.66933333333333`; the matched
+  Safari client reported `isPlaying = true`, `playbackRate = 1`,
+  `duration = 227.66933333333333`, `elapsedTime = 86.789908170700073`,
+  `title = "Taeko Ohnuki - Law of Nature"`. The second tab `#132`
+  (`Kolobok 2`) was paused (`position = 1.8046`, `duration = 81.441`), so the
+  multi-tab pause-all was not run.
 - Live command-time validation (2026-12-13, one media tab): after rebuilding
   and re-registering the signed worktree appex, the Koel tab logged
   `client-check selected=...#13050|com.apple.Safari#82537 current=...
