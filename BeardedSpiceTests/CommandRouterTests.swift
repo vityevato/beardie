@@ -15,16 +15,35 @@ final class CommandRouterTests: XCTestCase {
         var targetedCommandsAvailable = true
         var client: NowPlayingClient?
         var clientList: [NowPlayingClient] = []
+        /// When set, forced snapshots use this list; nil falls back to the
+        /// normal client/clientList state and lets existing tests keep working.
+        var liveClients: [NowPlayingClient]?
+        var simulateStateChanges = true
         var failingCommands = Set<Int>()
         var commands: [(identifier: Int, bundle: String)] = []
         var pauseRequests: [String?] = []
 
-        func client(matching bundleIdentifier: String) -> NowPlayingClient? {
-            client
+        func client(
+            matching bundleIdentifier: String,
+            forceRefresh: Bool
+        ) -> NowPlayingClient? {
+            let clients = clients(forceRefresh: forceRefresh)
+            let target = bundleIdentifier.lowercased()
+            return clients
+                .filter { ($0.effectiveBundleIdentifier ?? "").lowercased() == target }
+                .max { left, right in
+                    score(left) < score(right)
+                }
         }
 
-        func clients() -> [NowPlayingClient] {
-            clientList
+        func clients(forceRefresh: Bool) -> [NowPlayingClient] {
+            if forceRefresh, let liveClients {
+                return liveClients
+            }
+            if !clientList.isEmpty {
+                return clientList
+            }
+            return client.map { [$0] } ?? []
         }
 
         func sendCommand(
@@ -35,6 +54,9 @@ final class CommandRouterTests: XCTestCase {
             commands.append((command, bundleIdentifier))
             guard !failingCommands.contains(command) else {
                 return nil
+            }
+            if simulateStateChanges {
+                applyPlayback(command: command, bundle: bundleIdentifier)
             }
             return NowPlayingCommandResult(
                 target: bundleIdentifier,
@@ -48,6 +70,42 @@ final class CommandRouterTests: XCTestCase {
         func pauseOthers(exceptBundleIdentifier: String?) -> NowPlayingPauseOthersResult? {
             pauseRequests.append(exceptBundleIdentifier)
             return NowPlayingPauseOthersResult(paused: [], failed: [])
+        }
+
+        private func score(_ client: NowPlayingClient) -> Int {
+            var score = 0
+            if client.isPlaying {
+                score += 4
+            }
+            if client.title != nil {
+                score += 2
+            }
+            if !client.supportedCommands.isEmpty {
+                score += 1
+            }
+            return score
+        }
+
+        private func applyPlayback(command: Int, bundle: String) {
+            let target = bundle.lowercased()
+            let update: (NowPlayingClient) -> NowPlayingClient = { client in
+                guard (client.effectiveBundleIdentifier ?? "").lowercased() == target else {
+                    return client
+                }
+                switch command {
+                case 0:
+                    return client.withPlaying(true)
+                case 1:
+                    return client.withPlaying(false)
+                case 2:
+                    return client.withPlaying(!client.isPlaying)
+                default:
+                    return client
+                }
+            }
+            client = client.map(update)
+            clientList = clientList.map(update)
+            liveClients = liveClients?.map(update)
         }
     }
 
@@ -139,15 +197,20 @@ final class CommandRouterTests: XCTestCase {
         return selection
     }
 
-    private func makeBridgeTab(tabId: Int = 7, playing: Bool = true) -> BrowserBridgeTab {
+    private func makeBridgeTab(
+        tabId: Int = 7,
+        playing: Bool = true,
+        mediaTitle: String = "Song",
+        artist: String = "Artist"
+    ) -> BrowserBridgeTab {
         BrowserBridgeTab(
             tabId: tabId,
             windowId: 1,
             active: true,
             title: "Browser Tab",
             url: "https://example.test",
-            mediaTitle: "Song",
-            artist: "Artist",
+            mediaTitle: mediaTitle,
+            artist: artist,
             album: nil,
             playbackState: playing ? "playing" : "paused",
             position: 10,
@@ -166,7 +229,7 @@ final class CommandRouterTests: XCTestCase {
         let instance = BrowserBridgeInstance(
             instanceId: "safari-1",
             browser: "Safari",
-            bundleIdentifier: "com.apple.Safari",
+            bundleIdentifier: client?.effectiveBundleIdentifier ?? "com.apple.Safari",
             processIdentifier: nil,
             protocolVersion: 1,
             tabs: [tab],
@@ -430,6 +493,7 @@ final class CommandRouterTests: XCTestCase {
         bridge.activeInstanceIDs = ["safari-1"]
         let client = makeClient(isPlaying: true)
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -451,6 +515,7 @@ final class CommandRouterTests: XCTestCase {
             ]
         )
         let adapter = makeBridgeAdapter(client: client, playing: false)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -474,6 +539,7 @@ final class CommandRouterTests: XCTestCase {
             ]
         )
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -491,6 +557,7 @@ final class CommandRouterTests: XCTestCase {
         let bridge = FakeBridgeRouting()
         bridge.activeInstanceIDs = ["safari-1"]
         let adapter = makeBridgeAdapter(client: makeClient())
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -508,6 +575,7 @@ final class CommandRouterTests: XCTestCase {
         let bridge = FakeBridgeRouting()
         bridge.activeInstanceIDs = ["safari-1"]
         let adapter = makeBridgeAdapter(client: nil)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -534,6 +602,7 @@ final class CommandRouterTests: XCTestCase {
             )
         ])
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -552,6 +621,7 @@ final class CommandRouterTests: XCTestCase {
         bridge.activeInstanceIDs = ["safari-1"]
         let client = makeSkipClient(interval: 30)
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -572,6 +642,7 @@ final class CommandRouterTests: XCTestCase {
             NowPlayingCommand(identifier: 5, name: "PreviousTrack", enabled: true)
         ])
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -599,6 +670,7 @@ final class CommandRouterTests: XCTestCase {
         ])
         routing.failingCommands = [18]
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -616,6 +688,7 @@ final class CommandRouterTests: XCTestCase {
         let bridge = FakeBridgeRouting()
         bridge.activeInstanceIDs = ["safari-1"]
         let adapter = makeBridgeAdapter(client: makeClient())
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -633,6 +706,7 @@ final class CommandRouterTests: XCTestCase {
         let bridge = FakeBridgeRouting()
         bridge.activeInstanceIDs = ["safari-1"]
         let adapter = makeBridgeAdapter(client: makeSkipClient(interval: 30))
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -656,6 +730,7 @@ final class CommandRouterTests: XCTestCase {
             ]
         )
         let adapter = makeBridgeAdapter(client: browserClient)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -681,6 +756,7 @@ final class CommandRouterTests: XCTestCase {
             ]
         )
         let adapter = makeBridgeAdapter(client: browserClient)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -695,11 +771,19 @@ final class CommandRouterTests: XCTestCase {
     func testBridgeNextRunsSystemFirstWithSeveralMediaTabs() {
         let routing = FakeRouting()
         let bridge = FakeBridgeRouting()
-        let client = makeClient(supportedCommands: [
-            NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
-        ])
+        let client = makeClient(
+            bundleIdentifier: "com.apple.Safari",
+            supportedCommands: [
+                NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
+            ]
+        )
         let firstTab = makeBridgeTab(tabId: 7, playing: true)
-        let secondTab = makeBridgeTab(tabId: 8, playing: true)
+        let secondTab = makeBridgeTab(
+            tabId: 8,
+            playing: true,
+            mediaTitle: "Other Song",
+            artist: "Other Artist"
+        )
         let instance = BrowserBridgeInstance(
             instanceId: "safari-1",
             browser: "Safari",
@@ -709,6 +793,7 @@ final class CommandRouterTests: XCTestCase {
             tabs: [firstTab, secondTab],
             lastUpdatedAt: Date()
         )
+        routing.client = client
         let adapter = BrowserBridgeTabAdapter(
             instance: instance,
             tab: firstTab,
@@ -744,6 +829,7 @@ final class CommandRouterTests: XCTestCase {
             NowPlayingCommand(identifier: 24, name: "SeekToPlaybackPosition", enabled: true)
         ])
         let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
         let router = CommandRouter(
             routing: routing,
             bridgeRouting: bridge,
@@ -756,6 +842,156 @@ final class CommandRouterTests: XCTestCase {
         // SeekToPlaybackPosition.
         XCTAssertTrue(routing.commands.isEmpty)
         XCTAssertEqual(bridge.commands.map(\.command), ["next"])
+    }
+
+    // MARK: - Command-time browser validation
+
+    func testBridgeCommandSkipsSystemWhenLiveClientMismatches() {
+        let routing = FakeRouting()
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        let cached = makeClient(
+            isPlaying: true,
+            title: "Song",
+            supportedCommands: [
+                NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
+            ]
+        )
+        let live = makeClient(
+            isPlaying: true,
+            sourceIdentifier: "test.player#2",
+            title: "Different Song",
+            supportedCommands: [
+                NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
+            ]
+        )
+        routing.client = cached
+        routing.clientList = [live]
+        let adapter = makeBridgeAdapter(client: cached)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.perform(command: .next, bridge: adapter))
+        XCTAssertTrue(routing.commands.isEmpty)
+        XCTAssertEqual(bridge.commands.map(\.command), ["next"])
+    }
+
+    func testBridgeCommandSkipsSystemWhenLiveClientIsMissing() {
+        let routing = FakeRouting()
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        let cached = makeClient(
+            isPlaying: true,
+            supportedCommands: [
+                NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
+            ]
+        )
+        routing.client = cached
+        routing.liveClients = []
+        let adapter = makeBridgeAdapter(client: cached)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.perform(command: .next, bridge: adapter))
+        XCTAssertTrue(routing.commands.isEmpty)
+        XCTAssertEqual(bridge.commands.map(\.command), ["next"])
+    }
+
+    func testPostCommandUnchangedStateRetriesPageOnce() {
+        let routing = FakeRouting()
+        routing.simulateStateChanges = false
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        let client = makeClient(isPlaying: true)
+        routing.client = client
+        routing.liveClients = [client]
+        let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.perform(command: .toggle, bridge: adapter))
+        XCTAssertEqual(routing.commands.map(\.identifier), [2])
+        XCTAssertEqual(bridge.commands.map(\.command), ["toggle"])
+    }
+
+    func testPostCommandUnchangedPageResultIsReportedHonestly() {
+        let routing = FakeRouting()
+        routing.simulateStateChanges = false
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        bridge.commandSucceeds = false
+        let client = makeClient(isPlaying: true)
+        routing.client = client
+        routing.liveClients = [client]
+        let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertFalse(router.perform(command: .toggle, bridge: adapter))
+        XCTAssertEqual(routing.commands.map(\.identifier), [2])
+        XCTAssertEqual(bridge.commands.map(\.command), ["toggle"])
+    }
+
+    func testPostCommandStateChangeSkipsPageRetry() {
+        let routing = FakeRouting()
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        let client = makeClient(isPlaying: true)
+        routing.client = client
+        routing.liveClients = [client]
+        let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.perform(command: .toggle, bridge: adapter))
+        XCTAssertEqual(routing.commands.map(\.identifier), [2])
+        XCTAssertTrue(bridge.commands.isEmpty)
+    }
+
+    func testBridgePauseRetriesPageWhenSystemStateUnchanged() {
+        let routing = FakeRouting()
+        routing.simulateStateChanges = false
+        let bridge = FakeBridgeRouting()
+        bridge.activeInstanceIDs = ["safari-1"]
+        let client = makeClient(
+            isPlaying: true,
+            supportedCommands: [
+                NowPlayingCommand(identifier: 1, name: "Pause", enabled: true)
+            ]
+        )
+        routing.client = client
+        routing.liveClients = [client]
+        let adapter = makeBridgeAdapter(client: client)
+        routing.client = adapter.systemClient
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.performPause(for: adapter))
+        XCTAssertEqual(routing.commands.map(\.identifier), [1])
+        XCTAssertEqual(bridge.commands.map(\.command), ["pause"])
     }
 
     // MARK: - Automatic pause-all
@@ -1040,7 +1276,12 @@ final class CommandRouterTests: XCTestCase {
         let routing = FakeRouting()
         let bridge = FakeBridgeRouting()
         let selectedTab = makeBridgeTab(tabId: 7, playing: true)
-        let otherTab = makeBridgeTab(tabId: 8, playing: true)
+        let otherTab = makeBridgeTab(
+            tabId: 8,
+            playing: true,
+            mediaTitle: "Other Song",
+            artist: "Other Artist"
+        )
         let instance = BrowserBridgeInstance(
             instanceId: "safari-1",
             browser: "Safari",
@@ -1080,5 +1321,28 @@ final class CommandRouterTests: XCTestCase {
         XCTAssertEqual(routing.commands.map(\.identifier), [2])
         XCTAssertEqual(bridge.commands.map(\.tabId), [8])
         XCTAssertEqual(bridge.commands.map(\.command), ["pause"])
+    }
+}
+
+private extension NowPlayingClient {
+    func withPlaying(_ isPlaying: Bool) -> NowPlayingClient {
+        NowPlayingClient(
+            sourceIdentifier: sourceIdentifier,
+            bundleIdentifier: bundleIdentifier,
+            parentBundleIdentifier: parentBundleIdentifier,
+            processIdentifier: processIdentifier,
+            displayName: displayName,
+            title: title,
+            artist: artist,
+            album: album,
+            isPlaying: isPlaying,
+            playbackRate: isPlaying ? 1 : 0,
+            duration: duration,
+            elapsedTime: elapsedTime,
+            timestamp: timestamp,
+            supportedCommands: supportedCommands,
+            artworkMimeType: artworkMimeType,
+            artworkFingerprint: artworkFingerprint
+        )
     }
 }

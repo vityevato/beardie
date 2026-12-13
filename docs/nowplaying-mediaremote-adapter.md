@@ -74,7 +74,7 @@ Added to `BeardedSpiceControllersProtocol`:
 
 | Method | Payload |
 |---|---|
-| `getNowPlayingSnapshotWithCompletion:` | JSON `NowPlayingSnapshot` or nil |
+| `getNowPlayingSnapshotWithForce:completion:` | JSON `NowPlayingSnapshot` or nil; `force` bypasses the one-second service cache |
 | `getNowPlayingHealthWithCompletion:` | JSON `NowPlayingHealth`, always returned |
 | `getNowPlayingArtworkWithFingerprint:completion:` | artwork `NSData` or nil |
 | `resetNowPlayingWithCompletion:` | `BOOL` success; refreshes capabilities first |
@@ -92,6 +92,11 @@ Added to `BeardedSpiceControllersProtocol`:
   `kMRMediaRemoteCommandInfoPreferredIntervalsKey`;
 - artwork MIME type and a SHA-256 fingerprint when the adapter returns bytes.
   The snapshot never embeds the artwork bytes.
+
+`CommandRouter` requests forced snapshots immediately before and after browser
+system commands. It needs the current browser client, not the one-second cache,
+to detect a MediaRemote tab switch and to verify that a targeted toggle/pause
+actually changed the selected tab.
 
 The snapshot read no longer passes `--no-artwork`. Bytes are decoded into the
 XPC service's LRU artwork cache (capacity 16) while parsing; the app fetches
@@ -219,8 +224,8 @@ compatibility fallbacks for macOS 13–26.
   reported name, command options and preferred intervals, and invalid JSON;
   `NotificationArtworkTests` covers AVIF-to-JPEG conversion;
   `CommandRouterTests` covers the transport matrix, System First page fallback,
-  preferred-interval page offsets and automatic pause-all. The suite currently
-  has 110 tests.
+  preferred-interval page offsets, command-time live-client validation and
+  automatic pause-all. The suite currently has 116 tests.
 - The shared app-side `NowPlayingArtworkStore` is used by both
   `BrowserBridgeTabAdapter` and `NowPlayingNativeTabAdapter`; native playing
   clients are prefetched during tab refresh and a selected paused client fetches

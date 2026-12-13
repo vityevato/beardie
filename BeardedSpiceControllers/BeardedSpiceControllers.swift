@@ -43,9 +43,9 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         BSCService.shared.setPhoneUnplugActionEnabled(enabled)
     }
 
-    @objc(getNowPlayingSnapshotWithCompletion:)
-    func getNowPlayingSnapshot(completion: @escaping (Data?) -> Void) {
-        BSCService.shared.nowPlayingService.snapshot { result in
+    @objc(getNowPlayingSnapshotWithForce:completion:)
+    func getNowPlayingSnapshot(withForce force: Bool, completion: @escaping (Data?) -> Void) {
+        BSCService.shared.nowPlayingService.snapshot(force: force) { result in
             switch result {
             case .success(let snapshot):
                 completion(try? JSONEncoder().encode(snapshot))

@@ -386,11 +386,14 @@ for each dev session.
   notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
   `UNErrorDomain` 101. Paused System First matching is covered by unit tests;
   live paused verification is pending the user shortcut on the current build.
-- System First commands (2026-12-13): `BeardieTests` 110/110. The command
+- System First commands (2026-12-13): `BeardieTests` 116/116. The command
   router now tries the matched system client before the bridge for toggle,
   play/pause, next/previous and favorite, in any playback state. The
   `offset` field carries the client's preferred skip interval to the page
-  seek fallback.
+  seek fallback. The router also re-reads a forced MediaRemote snapshot before
+  a browser system command and skips it with `reason=client-mismatch` when the
+  live browser client no longer corresponds to the selected tab. Toggle/pause/
+  resume are verified afterwards; an unchanged state gets one page retry.
 - Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
   Debug build): `hello com.apple.Safari` and `state ... media=3` arrived. The
   matched Koel tab used `transport=system` for `next` (`NextTrack id=4`),
@@ -416,7 +419,13 @@ for each dev session.
   browser client to YouTube during the sequence. A subsequent toggle on Koel
   alone paused it. This is a browser multi-tab election race, not a pause-all
   inventory failure: the target transaction elects Safari but cannot guarantee
-  the same playing tab when two tabs are active in one browser.
+  the same playing tab when two tabs are active in one browser. Command-time
+  live-client validation and post-command state verification were added in
+  response. Single-tab live validation passed:
+  `client-check ... result=match`, system `Play`/`Pause`, and
+  `post-check ... playing=true/false result=match` with no page retry. The
+  multi-tab live retest is pending because the current bridge reports one media
+  tab. The validation path is unit-tested (116 tests).
 
 ## Known limitations
 

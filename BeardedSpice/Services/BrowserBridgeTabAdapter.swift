@@ -55,6 +55,7 @@ struct BrowserTabMetadata: Equatable {
 final class BrowserBridgeTabAdapter: TabAdapter {
 
     private struct Snapshot {
+        let instance: BrowserBridgeInstance
         let instanceId: String
         let browserBundleIdentifier: String
         let browserDisplayName: String
@@ -612,6 +613,21 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         withSnapshot { $0.systemClient }
     }
 
+    /// Cached bridge instance/tab used as a fallback when the live bridge
+    /// instance is unavailable during command-time validation.
+    var bridgeInstanceSnapshot: BrowserBridgeInstance {
+        withSnapshot { $0.instance }
+    }
+
+    var bridgeTabSnapshot: BrowserBridgeTab {
+        withSnapshot { $0.tab }
+    }
+
+    /// Stable identity used in command validation logs and results.
+    var bridgeIdentityKey: String {
+        "\(bridgeInstanceId)#\(bridgeTabId)"
+    }
+
     static func pruneRaisedTabs(keeping keys: Set<String>) {
         stateLock.lock()
         raisedKeys.formIntersection(keys)
@@ -638,6 +654,7 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             .flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
             ?? instance.browser
         return Snapshot(
+            instance: instance,
             instanceId: instance.instanceId,
             browserBundleIdentifier: bundleIdentifier,
             browserDisplayName: displayName,

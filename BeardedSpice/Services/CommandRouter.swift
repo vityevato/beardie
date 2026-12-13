@@ -13,8 +13,8 @@ import Foundation
 /// to the XPC controller; unit tests inject a stub.
 protocol NowPlayingRouting {
     var targetedCommandsAvailable: Bool { get }
-    func client(matching bundleIdentifier: String) -> NowPlayingClient?
-    func clients() -> [NowPlayingClient]
+    func client(matching bundleIdentifier: String, forceRefresh: Bool) -> NowPlayingClient?
+    func clients(forceRefresh: Bool) -> [NowPlayingClient]
     func sendCommand(
         _ command: Int,
         to bundleIdentifier: String,
@@ -23,22 +23,35 @@ protocol NowPlayingRouting {
     func pauseOthers(exceptBundleIdentifier: String?) -> NowPlayingPauseOthersResult?
 }
 
+extension NowPlayingRouting {
+    func client(matching bundleIdentifier: String) -> NowPlayingClient? {
+        client(matching: bundleIdentifier, forceRefresh: false)
+    }
+
+    func clients() -> [NowPlayingClient] {
+        clients(forceRefresh: false)
+    }
+}
+
 struct LiveNowPlayingRouting: NowPlayingRouting {
 
     var targetedCommandsAvailable: Bool {
         NowPlayingCoordinator.targetedCommandsAvailable
     }
 
-    func client(matching bundleIdentifier: String) -> NowPlayingClient? {
-        if let client = NowPlayingCoordinator.client(matching: bundleIdentifier) {
+    func client(matching bundleIdentifier: String, forceRefresh: Bool) -> NowPlayingClient? {
+        if !forceRefresh,
+           let client = NowPlayingCoordinator.client(matching: bundleIdentifier) {
             return client
         }
-        _ = NowPlayingCoordinator.snapshotSync(force: true)
-        return NowPlayingCoordinator.client(matching: bundleIdentifier)
+        return NowPlayingCoordinator.client(
+            matching: bundleIdentifier,
+            forceRefresh: forceRefresh
+        )
     }
 
-    func clients() -> [NowPlayingClient] {
-        NowPlayingCoordinator.snapshotSync()?.clients ?? []
+    func clients(forceRefresh: Bool) -> [NowPlayingClient] {
+        NowPlayingCoordinator.snapshotSync(force: forceRefresh)?.clients ?? []
     }
 
     func sendCommand(
@@ -469,46 +482,170 @@ final class CommandRouter: NSObject {
         return send(plan: plan, client: client, bundleIdentifier: bundleIdentifier, source: "pause")
     }
 
+    // MARK: - Browser command validation
+
+    private func bridgeCommandContext(
+        for bridge: BrowserBridgeTabAdapter
+    ) -> (instance: BrowserBridgeInstance, tab: BrowserBridgeTab)? {
+        if let instance = bridgeRouting.activeInstances.first(
+            where: { $0.instanceId == bridge.bridgeInstanceId }
+        ),
+           let tab = instance.tabs.first(where: { $0.tabId == bridge.bridgeTabId }) {
+            return (instance, tab)
+        }
+        return (bridge.bridgeInstanceSnapshot, bridge.bridgeTabSnapshot)
+    }
+
+    private func bestBrowserClient(
+        bundleIdentifier: String,
+        clients: [NowPlayingClient]
+    ) -> NowPlayingClient? {
+        let target = bundleIdentifier.lowercased()
+        let matches = clients.filter {
+            ($0.effectiveBundleIdentifier ?? "").lowercased() == target
+        }
+        return matches.max { left, right in
+            clientScore(left) < clientScore(right)
+        }
+    }
+
+    private func clientScore(_ client: NowPlayingClient) -> Int {
+        var score = 0
+        if client.isPlaying {
+            score += 4
+        }
+        if client.title != nil {
+            score += 2
+        }
+        if !client.supportedCommands.isEmpty {
+            score += 1
+        }
+        return score
+    }
+
+    /// Command-time System First gate for browser tabs.
+    ///
+    /// The cached adapter match is not enough: MediaRemote can move its browser
+    /// client to another playing tab between selection and the command. This
+    /// re-reads the live clients, re-resolves the selected tab through the same
+    /// `BrowserTargetResolver` path, and requires the resolver and the browser's
+    /// currently exposed client to agree with the cached client.
+    private func validatedSystemClient(
+        for bridge: BrowserBridgeTabAdapter,
+        cachedClient: NowPlayingClient
+    ) -> NowPlayingClient? {
+        guard let context = bridgeCommandContext(for: bridge) else {
+            DDLogDebug(
+                "CommandRouter: transport=system skipped reason=client-mismatch "
+                    + "selected=\(bridge.bridgeIdentityKey)|\(cachedClient.sourceIdentifier) "
+                    + "current=no-context; trying page"
+            )
+            return nil
+        }
+
+        let now = Date()
+        let clients = routing.clients(forceRefresh: true)
+        let resolved = BrowserTargetResolver.resolveClient(
+            instance: context.instance,
+            tab: context.tab,
+            clients: clients,
+            now: now
+        )
+        let current = bestBrowserClient(
+            bundleIdentifier: bridge.bridgeBrowserBundleIdentifier,
+            clients: clients
+        )
+        let currentDescription = current.map {
+            "\($0.sourceIdentifier)|\($0.title ?? "untitled")|playing=\($0.isPlaying)"
+        } ?? "none"
+        let resolvedDescription = resolved.map {
+            "\($0.sourceIdentifier)|\($0.title ?? "untitled")"
+        } ?? "none"
+
+        guard let resolved,
+              let current,
+              resolved.sourceIdentifier == cachedClient.sourceIdentifier,
+              current.sourceIdentifier == cachedClient.sourceIdentifier
+        else {
+            DDLogDebug(
+                "CommandRouter: transport=system skipped reason=client-mismatch "
+                    + "selected=\(bridge.bridgeIdentityKey)|\(cachedClient.sourceIdentifier) "
+                    + "resolved=\(resolvedDescription) current=\(currentDescription); trying page"
+            )
+            return nil
+        }
+
+        DDLogDebug(
+            "CommandRouter: client-check selected=\(bridge.bridgeIdentityKey)|"
+                + "\(cachedClient.sourceIdentifier) current=\(currentDescription) result=match"
+        )
+        return resolved
+    }
+
+    /// Post-command state check for a browser toggle/pause/resume. A successful
+    /// MediaRemote transaction only means Safari accepted the command; it does
+    /// not prove the selected tab changed. The live client is re-resolved after
+    /// a short settle window.
+    private func verifyBrowserState(
+        bridge: BrowserBridgeTabAdapter,
+        expectedPlaying: Bool,
+        attempts: Int = 2
+    ) -> (matched: Bool, detail: String) {
+        var detail = "no-context"
+        for attempt in 0..<attempts {
+            if attempt > 0 {
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            guard let context = bridgeCommandContext(for: bridge) else {
+                detail = "no-context"
+                continue
+            }
+            let now = Date()
+            let clients = routing.clients(forceRefresh: true)
+            guard let client = BrowserTargetResolver.resolveClient(
+                instance: context.instance,
+                tab: context.tab,
+                clients: clients,
+                now: now
+            ) else {
+                detail = "client-mismatch"
+                continue
+            }
+            detail = "\(client.sourceIdentifier)|\(client.title ?? "untitled") "
+                + "|playing=\(client.isPlaying)"
+            if client.isPlaying == expectedPlaying {
+                return (true, detail)
+            }
+        }
+        return (false, detail)
+    }
+
     /// Runs a command for the selected bridge tab.
     ///
     /// The confidently matched system client is tried first, regardless of the
     /// tab's playback state. The bridge page command runs only when the match is
-    /// missing/ambiguous, targeted commands are unavailable, the client does
-    /// not expose the command, or the targeted transaction fails.
+    /// missing/ambiguous, targeted commands are unavailable, the live client no
+    /// longer corresponds to the selected tab, the client does not expose the
+    /// command, the targeted transaction fails, or a toggle/pause does not
+    /// change the selected tab's state.
     func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
-        let systemClient = bridge.systemClient
-        let plan = systemClient.flatMap {
-            Self.mediaRemotePlan(for: command, client: $0)
-        }
-        let pageOffset = pageSeekOffset(for: command, client: systemClient, plan: plan)
+        let cachedClient = bridge.systemClient
+        var systemClient: NowPlayingClient?
+        var plan: MediaRemotePlan?
 
-        if let systemClient, let bundleIdentifier = systemClient.effectiveBundleIdentifier {
+        if let cachedClient {
             if routing.targetedCommandsAvailable {
-                if let plan, send(
-                    plan: plan,
-                    client: systemClient,
-                    bundleIdentifier: bundleIdentifier,
-                    source: "bridge tab \(bridge.bridgeTabId)"
-                ) {
-                    return true
-                }
-                if plan == nil {
-                    DDLogDebug(
-                        "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
-                            + "target=\(bundleIdentifier) result=unavailable "
-                            + "reason=unsupported available=\(availableCommands(systemClient))"
-                    )
-                } else {
-                    DDLogDebug(
-                        "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
-                            + "target=\(bundleIdentifier) result=failed; trying page"
-                    )
+                systemClient = validatedSystemClient(
+                    for: bridge,
+                    cachedClient: cachedClient
+                )
+                if let systemClient {
+                    plan = Self.mediaRemotePlan(for: command, client: systemClient)
                 }
             } else {
                 DDLogDebug(
                     "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
-                        + "target=\(bundleIdentifier) result=unavailable "
-                        + "reason=targeted-commands-unavailable; trying page"
+                        + "result=unavailable reason=targeted-commands-unavailable; trying page"
                 )
             }
         } else {
@@ -516,6 +653,84 @@ final class CommandRouter: NSObject {
                 "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
                     + "result=unavailable reason=no-confident-match; trying page"
             )
+        }
+
+        let offsetClient = systemClient ?? cachedClient
+        let offsetPlan = plan ?? offsetClient.flatMap {
+            Self.mediaRemotePlan(for: command, client: $0)
+        }
+        let pageOffset = pageSeekOffset(
+            for: command,
+            client: offsetClient,
+            plan: offsetPlan
+        )
+
+        if let systemClient, let bundleIdentifier = systemClient.effectiveBundleIdentifier {
+            if let plan {
+                let wasPlaying = systemClient.isPlaying
+                if send(
+                    plan: plan,
+                    client: systemClient,
+                    bundleIdentifier: bundleIdentifier,
+                    source: "bridge tab \(bridge.bridgeTabId)"
+                ) {
+                    guard command == .toggle else {
+                        return true
+                    }
+                    let expectedPlaying = !wasPlaying
+                    let check = verifyBrowserState(
+                        bridge: bridge,
+                        expectedPlaying: expectedPlaying
+                    )
+                    DDLogDebug(
+                        "CommandRouter: post-check command=toggle "
+                            + "expected=\(expectedPlaying) selected=\(bridge.bridgeIdentityKey) "
+                            + "current=\(check.detail) "
+                            + "result=\(check.matched ? "match" : "unchanged")"
+                    )
+                    if check.matched {
+                        return true
+                    }
+                    DDLogDebug(
+                        "CommandRouter: transport=system command=toggle "
+                            + "result=state-unchanged selected=\(bridge.bridgeIdentityKey); "
+                            + "trying page"
+                    )
+                    let pageRetry = sendBridgeCommand(
+                        named: "toggle",
+                        bridge: bridge,
+                        offset: pageOffset
+                    )
+                    DDLogDebug(
+                        "CommandRouter: transport=page-retry command=toggle "
+                            + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
+                            + "offset=\(pageOffset.map { String($0) } ?? "default") "
+                            + "result=\(pageRetry)"
+                    )
+                    if pageRetry {
+                        let pageCheck = verifyBrowserState(
+                            bridge: bridge,
+                            expectedPlaying: expectedPlaying
+                        )
+                        DDLogDebug(
+                            "CommandRouter: post-check transport=page command=toggle "
+                                + "expected=\(expectedPlaying) current=\(pageCheck.detail) "
+                                + "result=\(pageCheck.matched ? "match" : "unchanged")"
+                        )
+                    }
+                    return pageRetry
+                }
+                DDLogDebug(
+                    "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                        + "target=\(bundleIdentifier) result=failed; trying page"
+                )
+            } else {
+                DDLogDebug(
+                    "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                        + "target=\(bundleIdentifier) result=unavailable "
+                        + "reason=unsupported available=\(availableCommands(systemClient))"
+                )
+            }
         }
 
         guard let pageCommand = bridgeCommandName(for: command) else {
@@ -530,26 +745,71 @@ final class CommandRouter: NSObject {
         return sent
     }
 
-    /// Explicit pause for the bridge tab. The matched client is targeted first;
-    /// the page `pause` is the fallback for an unmatched tab, an unsupported
-    /// Pause command, or a failed transaction.
+    /// Explicit pause for the bridge tab. The live matched client is targeted
+    /// first; the page `pause` is the fallback for an unmatched tab, a client
+    /// mismatch, an unsupported Pause command, a failed transaction, or a
+    /// transaction that leaves the selected tab playing.
     func performPause(for bridge: BrowserBridgeTabAdapter) -> Bool {
-        if let client = bridge.systemClient,
-           let bundleIdentifier = client.effectiveBundleIdentifier,
-           routing.targetedCommandsAvailable {
-            if performPause(for: client) {
+        if let cachedClient = bridge.systemClient, routing.targetedCommandsAvailable {
+            if let client = validatedSystemClient(
+                for: bridge,
+                cachedClient: cachedClient
+            ), let bundleIdentifier = client.effectiveBundleIdentifier {
+                if performPause(for: client) {
+                    let check = verifyBrowserState(
+                        bridge: bridge,
+                        expectedPlaying: false
+                    )
+                    DDLogDebug(
+                        "CommandRouter: post-check command=pause expected=false "
+                            + "selected=\(bridge.bridgeIdentityKey) current=\(check.detail) "
+                            + "result=\(check.matched ? "match" : "unchanged")"
+                    )
+                    if check.matched {
+                        DDLogDebug(
+                            "CommandRouter: transport=system command=pause "
+                                + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) "
+                                + "result=success"
+                        )
+                        return true
+                    }
+                    DDLogDebug(
+                        "CommandRouter: transport=system command=pause "
+                            + "result=state-unchanged selected=\(bridge.bridgeIdentityKey); "
+                            + "trying page"
+                    )
+                    let pageRetry = sendBridgeCommand(named: "pause", bridge: bridge)
+                    DDLogDebug(
+                        "CommandRouter: transport=page-retry command=pause "
+                            + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
+                            + "result=\(pageRetry)"
+                    )
+                    if pageRetry {
+                        let pageCheck = verifyBrowserState(
+                            bridge: bridge,
+                            expectedPlaying: false
+                        )
+                        DDLogDebug(
+                            "CommandRouter: post-check transport=page command=pause "
+                                + "current=\(pageCheck.detail) "
+                                + "result=\(pageCheck.matched ? "match" : "unchanged")"
+                        )
+                    }
+                    return pageRetry
+                }
                 DDLogDebug(
                     "CommandRouter: transport=system command=pause "
-                        + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) result=success"
+                        + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) "
+                        + "result=unavailable; trying page"
                 )
-                return true
             }
+        } else if bridge.systemClient != nil {
             DDLogDebug(
                 "CommandRouter: transport=system command=pause "
-                    + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) "
-                    + "result=unavailable; trying page"
+                    + "result=unavailable reason=targeted-commands-unavailable; trying page"
             )
         }
+
         let sent = sendBridgeCommand(named: "pause", bridge: bridge)
         DDLogDebug(
             "CommandRouter: transport=page command=pause "

@@ -132,6 +132,17 @@ System First routing conditions:
 - commands target the specific matched client's bundle. There is no
   browser-wide "last media tab" fallback, so several media tabs in one browser
   cannot make the selected tab control another tab's player;
+- before a browser system command, the router reads a forced MediaRemote
+  snapshot, re-resolves the selected tab through `BrowserTargetResolver`, and
+  requires both the resolver result and the browser's currently exposed client
+  to match the cached client. A missing or different live client skips the
+  system command and logs
+  `transport=system skipped reason=client-mismatch ...; trying page`;
+- after a system toggle/pause/resume, the router verifies the selected tab's
+  resulting playing state from another forced snapshot. A successful
+  MediaRemote transaction alone is not treated as proof; an unchanged state
+  triggers one page retry (`transport=page-retry`), and a failed page retry is
+  returned honestly;
 - MediaRemote command numbers are taken from the client's reported
   `supportedCommands` when available (for example `LikeTrack = 21` on macOS
   27.2.1, `SeekToPlaybackPosition = 24`);
@@ -481,12 +492,25 @@ items:
 - YouTube/Safari: next/previous use `SkipForward` (17) / `SkipBackward` (18)
   and seek by 15 seconds.
 - System First commands and automatic pause-all (2026-12-13): clean Debug build
-  of `Beardie`; `BeardieTests` 110/110. New tests cover the options payload and
+  of `Beardie`; `BeardieTests` 116/116. New tests cover the options payload and
   preferred intervals, bridge toggle/play/pause/next/previous/favorite through
   the matched client, page fallback on no match, ambiguous/no healthy XPC or a
   failed transaction, preferred-interval page seek offsets, several media tabs
   in one browser, paused-client play, and pause-all for matched clients,
   unmatched tabs, failed client pause and Sonos.
+- Command-time browser validation (2026-12-13): six new tests cover a matched
+  live client → system command, a mismatched live client → page with no system
+  call, a missing live client → page, an unchanged post-toggle state → one page
+  retry, an unchanged page result → `false`, and an unchanged post-pause state
+  → page pause. The suite is 116 tests.
+- Live command-time validation (2026-12-13, one media tab): after rebuilding
+  and re-registering the signed worktree appex, the Koel tab logged
+  `client-check selected=...#13050|com.apple.Safari#82537 current=...
+  result=match`, system `Play`/`Pause`, and
+  `post-check command=toggle expected=true/false ... playing=true/false
+  result=match`. No page retry was needed. The live multi-tab retest could not
+  run because Safari reported one media tab; it remains pending two playing
+  tabs.
 - Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
   Debug build): the Koel tab `b28d3abc-...#7624` was confidently matched to the
   Safari client. Logs:
@@ -523,11 +547,15 @@ items:
   The immediate selected toggle returned success but `logState` still reported
   Safari `playing=true`; MediaRemote switched its browser client to `#10743`
   during the sequence. A subsequent toggle, when only `#10739` was playing,
-  paused it (`playing=false`). This is a browser multi-tab election race: the
-  targeted transaction elects Safari but cannot guarantee the same playing tab
-  when two tabs are active in one browser. The inventory/matcher was correct at
-  pause-all time; the immediate selected system command was not applied to the
-  selected tab.
+  paused it (`playing=false`). This exposed a browser multi-tab election race:
+  the targeted transaction elects Safari but cannot guarantee the same playing
+  tab when two tabs are active in one browser. The inventory/matcher was
+  correct at pause-all time; the immediate selected system command was not
+  applied to the selected tab. Command-time live-client validation and
+  post-command state verification were added in response. Unit tests cover a
+  mismatched live client, a missing client, an unchanged system toggle with a
+  page retry, an unchanged page result and a pause retry. Live multi-tab retest
+  is pending because the current Safari bridge reports one media tab.
 - Live pause-all inventory fix (2026-12-13, same Safari session): the selected
   Koel tab reported `playbackState=paused`, its matched Safari client reported
   `playing=true`, and NaviBeat was also playing. The router logged

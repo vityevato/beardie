@@ -26,7 +26,11 @@
 
 /// Returns a JSON-encoded `NowPlayingSnapshot` with every MediaRemote client.
 /// The payload is nil when the adapter failed and no cached snapshot exists.
-- (void)getNowPlayingSnapshotWithCompletion:(void (^)(NSData * _Nullable snapshotJSON))completion;
+/// `force` bypasses the service's one-second snapshot cache; command routing
+/// uses it to validate the browser's live MediaRemote client immediately
+/// before and after a targeted command.
+- (void)getNowPlayingSnapshotWithForce:(BOOL)force
+                            completion:(void (^)(NSData * _Nullable snapshotJSON))completion;
 
 /// Returns a JSON-encoded `NowPlayingHealth` payload. Always returns data.
 - (void)getNowPlayingHealthWithCompletion:(void (^)(NSData * _Nonnull healthJSON))completion;
