@@ -390,11 +390,18 @@ for each dev session.
   router now tries the matched system client before the bridge for toggle,
   play/pause, next/previous and favorite, in any playback state. The
   `offset` field carries the client's preferred skip interval to the page
-  seek fallback. Live Safari verification is pending the session steps in
-  `.agents/skills/beardie-safari-extension-testing/SKILL.md`: register the
-  appex from this build, enable **Allow Unsigned Extensions** and the
-  extension (Allow on All Websites), reload the Koel page, then run
-  next/previous, toggle, paused-tab and two-tab cases.
+  seek fallback.
+- Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
+  Debug build): `hello com.apple.Safari` and `state ... media=3` arrived. The
+  matched Koel tab used `transport=system` for `next` (`NextTrack id=4`),
+  `previous` (`PreviousTrack id=5`), `toggle` (`Pause id=1`), a paused
+  `next` (`NextTrack id=4` while `playing=false`) and resume (`Play id=0`).
+  No bridge `transport=page` command was emitted for those matched operations.
+  The Safari client exposed no `LikeTrack`, so favorite reported
+  `reason=unsupported` without a page fallback, and no skip interval was
+  exposed, so track switching won. The two-playing-tab/pause-all case was not
+  exercised: the bridge reported three media tabs but all bridge adapters
+  returned `isPlaying=NO` while MediaRemote reported one Safari client playing.
 
 ## Known limitations
 

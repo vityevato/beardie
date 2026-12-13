@@ -484,10 +484,28 @@ items:
   the matched client, page fallback on no match, ambiguous/no healthy XPC or a
   failed transaction, preferred-interval page seek offsets, several media tabs
   in one browser, paused-client play, and pause-all for matched clients,
-  unmatched tabs, failed client pause and Sonos. Live Safari verification is
-  pending the session steps in
-  `.agents/skills/beardie-safari-extension-testing/SKILL.md`; the app could not
-  use the Safari appex from a different build in the current session.
+  unmatched tabs, failed client pause and Sonos.
+- Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
+  Debug build): the Koel tab `b28d3abc-...#7624` was confidently matched to the
+  Safari client. Logs:
+  - `next` → `transport=system command=next target=com.apple.Safari
+    action=NextTrack id=4 interval=none result=success`;
+  - `previous` → `transport=system ... action=PreviousTrack id=5 ...`;
+  - `toggle` → `transport=system command=pause ... action=Pause id=1`;
+  - after `NowPlaying source: Safari ... playing=false`, `next` still used
+    `transport=system ... NextTrack id=4`;
+  - the next `toggle` → `transport=system ... action=Play id=0`;
+  - no `transport=page` line was emitted for the matched tab in this sequence.
+
+  The Safari client exposed `0:Play, 1:Pause, 3:Stop, 4:NextTrack,
+  5:PreviousTrack, 24:SeekToPlaybackPosition` and no `LikeTrack`, so favorite
+  correctly reported `reason=unsupported` with no page fallback. It also
+  exposed no `SkipForward`/`SkipBackward` or preferred interval, so track
+  switching won and the live preferred-interval skip path was not exercised.
+  The multi-tab/pause-all check was skipped: the bridge reported three media
+  tabs, but every bridge adapter returned `isPlaying=NO` while MediaRemote
+  reported one Safari client playing, so the both-playing precondition was not
+  met.
 
 ## Known limitations
 
