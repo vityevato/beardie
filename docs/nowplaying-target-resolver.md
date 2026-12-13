@@ -508,9 +508,21 @@ items:
   `client-check selected=...#13050|com.apple.Safari#82537 current=...
   result=match`, system `Play`/`Pause`, and
   `post-check command=toggle expected=true/false ... playing=true/false
-  result=match`. No page retry was needed. The live multi-tab retest could not
-  run because Safari reported one media tab; it remains pending two playing
-  tabs.
+  result=match`. No page retry was needed.
+- Live multi-tab command-time validation (2026-12-13): both tabs were playing
+  at the start (`#13050` Koel, `#13053` YouTube), but the MediaRemote browser
+  client kept switching between them on each bridge refresh. A selected
+  YouTube toggle logged
+  `transport=system skipped reason=client-mismatch
+  selected=...#13053|com.apple.Safari#82537 resolved=none
+  current=com.apple.Safari#82537|Summer Connection|playing=true; trying page`,
+  then `transport=page command=toggle target=...#13053 ... result=true`. The
+  selected tab's state changed and health stayed `error=none`. However, the
+  same sequence logged `pause-all skipped playing=1` and
+  `transport=page command=pause target=...#13050 result=false`: the
+  both-playing pause-all precondition was already lost by the time pause-all
+  ran, and the unmatched Koel page pause failed. The full multi-tab pause-all
+  check is therefore still pending a stable two-playing-tab state.
 - Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
   Debug build): the Koel tab `b28d3abc-...#7624` was confidently matched to the
   Safari client. Logs:

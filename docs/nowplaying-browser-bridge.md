@@ -423,9 +423,14 @@ for each dev session.
   live-client validation and post-command state verification were added in
   response. Single-tab live validation passed:
   `client-check ... result=match`, system `Play`/`Pause`, and
-  `post-check ... playing=true/false result=match` with no page retry. The
-  multi-tab live retest is pending because the current bridge reports one media
-  tab. The validation path is unit-tested (116 tests).
+  `post-check ... playing=true/false result=match` with no page retry. A
+  multi-tab attempt with both tabs playing showed the client flapping: a
+  selected YouTube toggle logged
+  `transport=system skipped reason=client-mismatch ...; trying page` and the
+  page toggle changed the selected tab, with health `error=none`. The same
+  sequence logged `pause-all skipped playing=1` before the selected toggle, so
+  the full two-playing-tab pause-all check remains pending. The validation path
+  is unit-tested (116 tests).
 
 ## Known limitations
 
