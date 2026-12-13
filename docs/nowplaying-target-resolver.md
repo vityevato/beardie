@@ -181,6 +181,14 @@ snapshot as `NowPlayingNativeTabAdapter` players. The adapter implements the sam
 activation and hiding. Media commands are targeted MediaRemote transactions
 through `CommandRouter`.
 
+`NowPlayingNativeTabAdapter.trackInfo()` now uses the shared
+`NowPlayingArtworkStore`: the playing native clients' artwork is prefetched
+during `NowPlayingNativeTabs.tabs()` (working queue, cached by fingerprint), and
+a selected paused native client fetches its artwork lazily from `trackInfo()`.
+If the artwork is not ready or the fetch fails, the image stays empty instead of
+failing the notification. The same notification conversion that handles browser
+AVIF/TIFF artwork handles native artwork.
+
 The source excludes:
 
 - browser clients and browser helpers; browsers are handled by the bridge;
@@ -323,10 +331,12 @@ items:
 ## Verification
 
 - System First metadata and artwork (2026-12-13): clean Debug build of
-  `Beardie`; `BeardieTests` 73/73 (59 baseline + 9 Phase 1 + 5 Phase 2). New
+  `Beardie`; `BeardieTests` 76/76 (59 baseline + 9 Phase 1 + 8 Phase 2). New
   Phase 2 tests cover system artwork precedence, page artwork fallback, artwork
-  request identity, the single-client artwork fallback parser and AVIF-to-JPEG
-  notification conversion. Existing resolver and command-routing tests pass.
+  request identity, the single-client artwork fallback parser, AVIF-to-JPEG
+  notification conversion, native `trackInfo()` artwork present/missing, and
+  the shared native artwork cache path. Existing resolver and command-routing
+  tests pass.
 - Safari System First artwork E2E (macOS 27.2.1): a playing Koel tab logged
   `metadata=system ... artwork=system`; the app fetched 1,003,430 bytes of
   `image/tiff` artwork and the track-info notification converted it to JPEG

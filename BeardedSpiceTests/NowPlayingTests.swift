@@ -58,6 +58,34 @@ final class NowPlayingTests: XCTestCase {
         return Data(json.utf8)
     }
 
+    private func makeNativeClient(
+        title: String? = "Song",
+        artist: String? = "Artist",
+        album: String? = "Album",
+        isPlaying: Bool = true,
+        artworkMimeType: String? = nil,
+        artworkFingerprint: String? = nil
+    ) -> NowPlayingClient {
+        NowPlayingClient(
+            sourceIdentifier: "app.navibeat.NaviBeatApp#42",
+            bundleIdentifier: "app.navibeat.NaviBeatApp",
+            parentBundleIdentifier: nil,
+            processIdentifier: 42,
+            displayName: "NaviBeat",
+            title: title,
+            artist: artist,
+            album: album,
+            isPlaying: isPlaying,
+            playbackRate: isPlaying ? 1 : 0,
+            duration: 240,
+            elapsedTime: 10,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: artworkMimeType,
+            artworkFingerprint: artworkFingerprint
+        )
+    }
+
     func testParsesAndNormalizesSafariClient() throws {
         let clients = try NowPlayingParser.parseClients(from: makePayload())
         XCTAssertEqual(clients.count, 2)
@@ -279,6 +307,65 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertEqual(track.artist, "Artist")
         XCTAssertEqual(track.album, "Album")
         XCTAssertEqual(track.progress, "1:05 / 2:00")
+    }
+
+    func testNativeAdapterExposesCachedSystemArtwork() throws {
+        let client = makeNativeClient(
+            artworkMimeType: "image/tiff",
+            artworkFingerprint: "native-fingerprint"
+        )
+        let artworkURL = URL(
+            string: "file:///Users/test/nowplaying-artwork/native-cover.tiff"
+        )!
+        let adapter = NowPlayingNativeTabAdapter(client: client) { _ in artworkURL }
+
+        let track = try XCTUnwrap(adapter.trackInfo() as? BSTrack)
+        XCTAssertEqual((track.image as? URL)?.absoluteString, artworkURL.absoluteString)
+    }
+
+    func testNativeAdapterLeavesImageEmptyWhenArtworkIsNotReady() throws {
+        let client = makeNativeClient(
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "not-fetched-yet"
+        )
+        let adapter = NowPlayingNativeTabAdapter(client: client) { _ in nil }
+
+        let track = try XCTUnwrap(adapter.trackInfo() as? BSTrack)
+        XCTAssertNil(track.image)
+        XCTAssertEqual(track.track, "Song")
+        XCTAssertEqual(track.artist, "Artist")
+    }
+
+    func testSharedArtworkStoreCachesNativeArtworkFile() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beardie-native-artwork-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let client = makeNativeClient(
+            artworkMimeType: "image/tiff",
+            artworkFingerprint: nil
+        )
+        let store = NowPlayingArtworkStore(directory: directory)
+        XCTAssertNil(store.cachedFileURL(for: client))
+
+        let artwork = Data("native-artwork-bytes".utf8)
+        let url = try XCTUnwrap(store.store(data: artwork, for: client))
+        XCTAssertEqual(url.pathExtension, "tiff")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: url), artwork)
+        XCTAssertEqual(store.cachedFileURL(for: client), url)
+
+        let missing = makeNativeClient(
+            title: nil,
+            artist: nil,
+            album: nil,
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+        XCTAssertNil(store.cachedFileURL(for: missing))
     }
 
     func testHidesPausedClientWithoutTrackMetadata() {

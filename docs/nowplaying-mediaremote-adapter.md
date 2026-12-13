@@ -199,7 +199,11 @@ compatibility fallbacks for macOS 13–26.
   single-client artwork fallback payload, snapshot TTL, command lookup by
   reported name and invalid JSON; `NotificationArtworkTests` covers
   AVIF-to-JPEG conversion; `CommandRouterTests` covers the transport matrix and
-  capability gating. The suite currently has 73 tests.
+  capability gating. The suite currently has 76 tests.
+- The shared app-side `NowPlayingArtworkStore` is used by both
+  `BrowserBridgeTabAdapter` and `NowPlayingNativeTabAdapter`; native playing
+  clients are prefetched during tab refresh and a selected paused client fetches
+  lazily in `trackInfo()`. A missing image leaves the notification image empty.
 - Artwork E2E (macOS 27.2.1): `clients` reported the Safari artwork MIME type;
   the XPC service fetched 1,003,430 bytes of `image/tiff` artwork on demand;
   the app cached the file and the track-info notification converted it to
