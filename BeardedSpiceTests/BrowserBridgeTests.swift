@@ -163,6 +163,20 @@ final class BrowserBridgeTests: XCTestCase {
         )
         let seekObject = try XCTUnwrap(JSONSerialization.jsonObject(with: seek) as? [String: Any])
         XCTAssertEqual(seekObject["position"] as? Double, 42)
+
+        let offsetNext = try XCTUnwrap(
+            BrowserBridgeOutgoingMessage.command(
+                requestId: "req3",
+                tabId: 5,
+                command: "next",
+                offset: 30
+            )
+        )
+        let offsetObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: offsetNext) as? [String: Any]
+        )
+        XCTAssertEqual(offsetObject["command"] as? String, "next")
+        XCTAssertEqual(offsetObject["offset"] as? Double, 30)
     }
 }
 

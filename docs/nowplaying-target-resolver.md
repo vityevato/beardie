@@ -2,12 +2,13 @@
 
 - Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
   phantom-player visibility update: 2026-12-12; System First metadata update:
-  2026-12-13; System First artwork update: 2026-12-13.
+  2026-12-13; System First artwork update: 2026-12-13; System First commands
+  and automatic pause-all update: 2026-12-13.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
   legacy web strategies and extension. The System First updates make browser
-  players prefer the matched macOS Now Playing metadata and artwork while
-  keeping the page metadata as fallback.
+  players prefer the matched macOS Now Playing metadata, artwork and commands
+  while keeping the page path as fallback.
 - Scope: make tabs reported by the Stage 2 browser bridge first-class players in
   the existing player selection, and use the existing **Raise/Hide Active
   Player Window** shortcut on the selected tab, whether it is playing or
@@ -36,11 +37,13 @@ unambiguous match exists.
 
 `BrowserTargetResolver` is a matcher, not a selector. It associates a
 `NowPlayingClient` with a bridge tab by bundle and metadata, and it never
-filters clients by `isPlaying` and never overrides `activeApp.activeTab`. Stage 4
-uses it for command routing; Raise/Hide works from the selected `TabAdapter`.
-The reverse direction (`resolveClient`) matches a bridge tab to a MediaRemote
-client regardless of playback state for System First metadata and artwork, and
-also never selects a player.
+filters clients by `isPlaying` and never overrides `activeApp.activeTab`.
+Raise/Hide works from the selected `TabAdapter`. The reverse direction
+(`resolveClient`) matches a bridge tab to a MediaRemote client regardless of
+playback state for System First metadata, artwork and commands, and also never
+selects a player. `CommandRouter` uses the cached match on the selected
+`BrowserBridgeTabAdapter`; the same matching rules therefore decide both the
+metadata source and the command transport.
 
 ## System First browser metadata
 
@@ -107,31 +110,89 @@ Otherwise the caller runs the adapter method.
 
 | Selected player | toggle | next / previous | favorite | volume |
 |---|---|---|---|---|
-| `BrowserBridgeTabAdapter` | bridge `command` (`toggle`) | bridge `next` / `previous` via the Media Session shim, then a 15-second seek in the selected tab; browser-wide MediaRemote fallback only with one media tab | MediaRemote `LikeTrack` only | none |
-| `NowPlayingNativeTabAdapter` | targeted MediaRemote `TogglePlayPause` (or `Play`/`Pause`) | targeted `NextTrack` / `PreviousTrack` | targeted `LikeTrack` | none / system |
+| `BrowserBridgeTabAdapter` | matched client targeted `TogglePlayPause` (or `Play`/`Pause`); page `toggle` fallback | matched client `NextTrack` / `PreviousTrack`, else the client's preferred-interval skip/seek; page `next` / `previous` fallback | matched client `LikeTrack`; there is no page favorite | none |
+| `NowPlayingNativeTabAdapter` | targeted MediaRemote `TogglePlayPause` (or `Play`/`Pause`) | targeted `NextTrack` / `PreviousTrack`, else skip/seek | targeted `LikeTrack` | none / system |
 | Sonos | `TabAdapter` methods | `TabAdapter` methods | `TabAdapter` methods | `BSVolumeControlProtocol` |
 
-Routing conditions:
+System First routing conditions:
 
+- a bridge tab or native player with a confident MediaRemote match uses a
+  targeted MediaRemote transaction first, **for every command and in every
+  playback state** (playing, paused or stopped);
+- the bridge page command is only a fallback when there is no confident match,
+  the match is ambiguous, `UseSystemNowPlaying` or the XPC health gate is
+  unavailable, the client reports the command as disabled/unsupported, or the
+  targeted transaction fails;
 - targeted MediaRemote commands require `UseSystemNowPlaying` (enabled by
   default), healthy XPC, a matching client and an enabled supported command;
-- bridge commands require `UseBrowserBridge` (enabled by default) and a
-  connected instance;
+- page commands require `UseBrowserBridge` (enabled by default) and a connected
+  instance;
 - the router never changes `activeApp.activeTab` and never asks
   `autoSelectTabWithForceFocused:` to select again;
+- commands target the specific matched client's bundle. There is no
+  browser-wide "last media tab" fallback, so several media tabs in one browser
+  cannot make the selected tab control another tab's player;
 - MediaRemote command numbers are taken from the client's reported
   `supportedCommands` when available (for example `LikeTrack = 21` on macOS
-  27.2.1).
+  27.2.1, `SeekToPlaybackPosition = 24`);
+- every routed command logs `transport=system` or `transport=page` at debug
+  level together with the target and the fallback reason.
+
+Next/Previous semantics for a matched client:
+
+1. `NextTrack` / `PreviousTrack` enabled → switch tracks.
+2. Otherwise, if `SkipForward` / `SkipBackward` / `SkipFifteenSeconds` /
+   `GoBackFifteenSeconds` / `SeekToPlaybackPosition` is available → seek.
+   `SkipForward` / `SkipBackward` use the client's own interval; the page
+   fallback carries the client's preferred interval reported in
+   `options.kMRMediaRemoteCommandInfoPreferredIntervalsKey`.
+3. If both track switching and skip/seek are available, track switching wins.
+4. If no usable system command, the page fallback runs: the Media Session
+   `nexttrack` / `previoustrack` handler, then a `seekforward` /
+   `seekbackward` handler with the preferred offset, then the media element
+   seek (preferred offset, otherwise the existing 15 seconds).
+
+`SeekToPlaybackPosition` is recognized as a system seek command, but the
+vendored targeted transaction can only send a command number, not the playback
+position payload. For a client whose only seek command is
+`SeekToPlaybackPosition`, the router therefore uses the page seek fallback with
+the preferred interval (or 15 seconds). Clients that expose `SkipForward` /
+`SkipBackward` are handled entirely by MediaRemote.
 
 The command UI does not change. The status menu keeps only the player list and
 the existing application items; commands are triggered by hotkeys and media
-keys. Capability checks are internal to the router: they decide whether a
-targeted MediaRemote command can be used or the adapter path must run.
+keys. There is no separate seek shortcut: seek is the Next/Previous fallback.
 
-`pauseOthers` is exposed by `ElectionController` and `CommandRouter`; it pauses
-every other playing MediaRemote client through separate transactions. No UI
-trigger is added in Stage 4; it remains available to tests and future command
-flows.
+## Automatic pause-all
+
+`CommandRouter.performToggle(with:)` is the single trigger for automatic
+pause-all because every play/pause entry point (media key, shortcut, adapter
+fallback) goes through it. It runs before the selected player's toggle, uses the
+pre-action playing state, excludes the selected player, and does nothing unless
+at least two players are playing.
+
+The playing-player count combines:
+
+- bridge tabs with `playbackState = playing`;
+- native MediaRemote clients that are playing and are not browsers, helpers or
+  Sonos;
+- Sonos rooms that report playing.
+
+When the count is greater than one, the router pauses every other playing
+player:
+
+| Other player | Transport |
+|---|---|
+| matched bridge tab / native MediaRemote client | targeted MediaRemote `Pause` (or `TogglePlayPause` when `Pause` is not exposed) |
+| unmatched bridge tab | bridge `pause` in that tab (page JavaScript) |
+| Sonos room | its `TabAdapter.pause()` |
+
+The selected player remains the target of the requested play/pause toggle and
+is never included in pause-all. If the selected bridge tab has no confident
+match, clients of its browser bundle are conservatively excluded from targeted
+pause and any other playing tab in that browser is paused through the bridge
+instead. The old MediaRemote-only `pauseOthers` remains available as a debug
+command, but automatic pause-all uses the extended inventory above.
 
 ## Stage 5 and Stage 6: legacy sources removed
 
@@ -297,9 +358,11 @@ ignored.
 ## Gating
 
 Raise/Hide for browser tabs depends only on `UseBrowserBridge`, because the
-bridge already reports playback state. `UseSystemNowPlaying` is not required for
-the page-level bridge commands; it is required for the generic native player
-source and MediaRemote fallbacks.
+bridge already reports playback state. `UseSystemNowPlaying` is required for the
+System First command transport, the generic native player source and targeted
+pause-all. When it is off, matched browser tabs still exist, but every command
+uses the bridge page fallback and automatic pause-all can only pause bridge tabs
+and Sonos.
 
 When `UseBrowserBridge` is off, no bridge browser players exist; generic native
 players and Sonos remain.
@@ -415,6 +478,16 @@ items:
     manual verification.
 - YouTube/Safari: next/previous use `SkipForward` (17) / `SkipBackward` (18)
   and seek by 15 seconds.
+- System First commands and automatic pause-all (2026-12-13): clean Debug build
+  of `Beardie`; `BeardieTests` 108/108. New tests cover the options payload and
+  preferred intervals, bridge toggle/play/pause/next/previous/favorite through
+  the matched client, page fallback on no match, ambiguous/no healthy XPC or a
+  failed transaction, preferred-interval page seek offsets, several media tabs
+  in one browser, paused-client play, and pause-all for matched clients,
+  unmatched tabs, failed client pause and Sonos. Live Safari verification is
+  pending the session steps in
+  `.agents/skills/beardie-safari-extension-testing/SKILL.md`; the app could not
+  use the Safari appex from a different build in the current session.
 
 ## Known limitations
 
@@ -431,20 +504,28 @@ items:
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
-- System First metadata and artwork apply whenever the current browser tab or
-  native player is confidently identified with a MediaRemote client, regardless
-  of whether it is playing, paused or stopped. Paused browser tabs use the
-  120-second bridge instance lifetime; ambiguous or missing matches keep page
-  data. Artwork is fetched only for the matched client and cached locally; a
-  missing or unreadable system image falls back to page artwork.
+- System First metadata, artwork and commands apply whenever the current
+  browser tab or native player is confidently identified with a MediaRemote
+  client, regardless of whether it is playing, paused or stopped. Paused
+  browser tabs use the 120-second bridge instance lifetime; ambiguous or
+  missing matches keep page data and page commands. Artwork is fetched only for
+  the matched client and cached locally; a missing or unreadable system image
+  falls back to page artwork.
 - Notification covers are decoded with ImageIO and re-encoded to JPEG. This
   supports AVIF/TIFF sources without `UNErrorDomain` 101, but animated artwork
   is flattened to a single frame.
-- Bridge `next`/`previous` prefer the page's Media Session action handlers.
-  When a handler is missing but the tab has an audio/video element, the content
-  script seeks that element by 15 seconds. A browser-wide MediaRemote fallback
-  is used only when the browser has a single media tab; with several media tabs
-  it is skipped so the selected tab cannot control another tab's player.
+- Bridge `next`/`previous` use the matched system client first. The page
+  fallback prefers the Media Session `nexttrack`/`previoustrack` handlers, then
+  `seekforward`/`seekbackward` with the system client's preferred interval,
+  then the media element seek (preferred interval, otherwise 15 seconds).
+  There is no browser-wide MediaRemote fallback.
+- `SeekToPlaybackPosition` cannot be sent with its playback position through
+  the current vendored targeted transaction. When it is the client's only seek
+  command, Next/Previous use the page seek with the preferred interval instead.
+- Automatic pause-all excludes the selected player. If the selected bridge tab
+  has no confident match, clients of its browser bundle are excluded from
+  targeted pause as a conservative guard; playing tabs in that browser are
+  paused through the bridge page command instead.
 - Bridge favorite is available only when MediaRemote reports a `LikeTrack`
   command for the browser; there is no generic page-level favorite.
 - Volume for bridge and native players stays on `BSVolumeControlProtocol`;

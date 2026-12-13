@@ -41,6 +41,14 @@ final class NowPlayingTests: XCTestCase {
             "timestamp": "2026-11-28T00:00:00Z",
             "supportedCommands": [
               {"id": 0, "name": "Play", "enabled": true},
+              {
+                "id": 17,
+                "name": "SkipForward",
+                "enabled": true,
+                "options": {
+                  "kMRMediaRemoteCommandInfoPreferredIntervalsKey": [30]
+                }
+              },
               {"id": 2, "name": "NextTrack", "enabled": false}
             ]
             \(artworkField)
@@ -101,9 +109,162 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertTrue(safari.isPlaying)
         XCTAssertEqual(safari.elapsedTime, 42.5)
         XCTAssertEqual(safari.duration, 240)
-        XCTAssertEqual(safari.supportedCommands.count, 2)
+        XCTAssertEqual(safari.supportedCommands.count, 3)
         XCTAssertEqual(safari.supportedCommands.first?.name, "Play")
+        XCTAssertEqual(safari.supportedCommands[1].name, "SkipForward")
+        XCTAssertEqual(safari.supportedCommands[1].preferredIntervals, [30])
+        XCTAssertEqual(safari.supportedCommands[1].preferredInterval, 30)
         XCTAssertEqual(safari.supportedCommands.last?.enabled, false)
+        XCTAssertNil(safari.supportedCommands.first?.preferredInterval)
+    }
+
+    func testPreferredIntervalsAcceptAllReportedShapes() {
+        let arrayShape = NowPlayingCommand(
+            identifier: 17,
+            name: "SkipForward",
+            enabled: true,
+            options: [
+                "kMRMediaRemoteCommandInfoPreferredIntervalsKey": .array([.number(30)])
+            ]
+        )
+        XCTAssertEqual(arrayShape.preferredIntervals, [30])
+
+        let numberShape = NowPlayingCommand(
+            identifier: 18,
+            name: "SkipBackward",
+            enabled: true,
+            options: [
+                "kMRMediaRemoteCommandInfoPreferredIntervals": .number(45)
+            ]
+        )
+        XCTAssertEqual(numberShape.preferredIntervals, [45])
+
+        let dictionaryShape = NowPlayingCommand(
+            identifier: 17,
+            name: "SkipForward",
+            enabled: true,
+            options: [
+                "preferredIntervals": .object([
+                    "kMRMediaRemoteCommandInfoSkipForward": .number(20)
+                ])
+            ]
+        )
+        XCTAssertEqual(dictionaryShape.preferredIntervals, [20])
+
+        let unrelatedOptions = NowPlayingCommand(
+            identifier: 24,
+            name: "SeekToPlaybackPosition",
+            enabled: true,
+            options: [
+                "kMRMediaRemoteCommandInfoCanBeControlledByScrubbingKey": .bool(false)
+            ]
+        )
+        XCTAssertTrue(unrelatedOptions.preferredIntervals.isEmpty)
+        XCTAssertNil(unrelatedOptions.preferredInterval)
+    }
+
+    func testCommandOptionsPreserveMixedJSONShapes() throws {
+        let json = """
+        [
+          {
+            "bundleIdentifier": "test.player",
+            "processIdentifier": 7,
+            "title": "Song",
+            "playing": true,
+            "supportedCommands": [
+              {
+                "id": 17,
+                "name": "SkipForward",
+                "enabled": true,
+                "options": {
+                  "kMRMediaRemoteCommandInfoPreferredIntervalsKey": [25],
+                  "flag": true,
+                  "count": 2.5,
+                  "nested": { "key": "value" }
+                }
+              }
+            ]
+          }
+        ]
+        """
+        let clients = try NowPlayingParser.parseClients(from: Data(json.utf8))
+        let command = try XCTUnwrap(clients.first?.supportedCommands.first)
+
+        XCTAssertEqual(command.preferredInterval, 25)
+        XCTAssertEqual(command.options?["flag"], .bool(true))
+        XCTAssertEqual(command.options?["count"], .number(2.5))
+        XCTAssertEqual(command.options?["nested"], .object(["key": .string("value")]))
+    }
+
+    func testPreferredSeekIntervalUsesTheDirectionalSkipCommand() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: "Song",
+            artist: "Artist",
+            album: nil,
+            isPlaying: true,
+            playbackRate: 1,
+            duration: 200,
+            elapsedTime: 10,
+            timestamp: nil,
+            supportedCommands: [
+                NowPlayingCommand(
+                    identifier: 17,
+                    name: "SkipForward",
+                    enabled: true,
+                    options: [
+                        "kMRMediaRemoteCommandInfoPreferredIntervalsKey": .array([.number(30)])
+                    ]
+                ),
+                NowPlayingCommand(
+                    identifier: 18,
+                    name: "SkipBackward",
+                    enabled: true,
+                    options: [
+                        "kMRMediaRemoteCommandInfoPreferredIntervalsKey": .array([.number(10)])
+                    ]
+                )
+            ],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertEqual(client.preferredSeekInterval(forward: true), 30)
+        XCTAssertEqual(client.preferredSeekInterval(forward: false), 10)
+    }
+
+    func testPreferredSeekIntervalFallsBackToFifteenForFixedCommands() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "test.player#1",
+            bundleIdentifier: "test.player",
+            parentBundleIdentifier: nil,
+            processIdentifier: 1,
+            displayName: "Player",
+            title: "Song",
+            artist: nil,
+            album: nil,
+            isPlaying: true,
+            playbackRate: 1,
+            duration: nil,
+            elapsedTime: nil,
+            timestamp: nil,
+            supportedCommands: [
+                NowPlayingCommand(
+                    identifier: 13,
+                    name: "SkipFifteenSeconds",
+                    enabled: true
+                )
+            ],
+            artworkMimeType: nil,
+            artworkFingerprint: nil
+        )
+
+        XCTAssertEqual(client.preferredSeekInterval(forward: true), 15)
+        XCTAssertNil(client.preferredSeekInterval(forward: false))
     }
 
     func testKeepsClientWithoutTitleOrMetadata() throws {

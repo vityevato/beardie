@@ -496,7 +496,8 @@
     const response = await tabMessage(message.tabId, {
       type: "command",
       command: message.command,
-      position: message.position
+      position: message.position,
+      offset: message.offset
     }, frameId);
     sendAck(message.requestId, Boolean(response && response.success), response && response.error);
   }

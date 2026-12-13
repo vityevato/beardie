@@ -148,19 +148,29 @@
     scheduleState();
   });
 
-  function seekFallback(command) {
+  function normalizedSeekOffset(offset) {
+    if (typeof offset === "number" && Number.isFinite(offset) && offset > 0) {
+      return offset;
+    }
+    return null;
+  }
+
+  function seekFallback(command, offset) {
     const element = primaryMediaElement();
     if (!element || !Number.isFinite(element.currentTime)) {
       return null;
     }
-    const delta = command === "next" ? 15 : -15;
+    // The app sends the system client's preferred interval when it knows it.
+    // Without one the content script keeps the existing 15-second default.
+    const interval = normalizedSeekOffset(offset) || 15;
+    const delta = command === "next" ? interval : -interval;
     const target = element.currentTime + delta;
     const duration = Number.isFinite(element.duration) ? element.duration : null;
     element.currentTime = Math.max(0, duration === null ? target : Math.min(target, duration));
     return { success: true, fallback: "seek" };
   }
 
-  function commandViaMediaSession(command, position) {
+  function commandViaMediaSession(command, position, offset) {
     return new Promise((resolve) => {
       const requestId = NP.uuid();
       const resultEvent = "beardie-nowplaying-command-result";
@@ -187,7 +197,12 @@
       try {
         document.dispatchEvent(
           new CustomEvent("beardie-nowplaying-command", {
-            detail: { requestId: requestId, command: command, position: position }
+            detail: {
+              requestId: requestId,
+              command: command,
+              position: position,
+              offset: offset
+            }
           })
         );
       } catch (error) {
@@ -220,15 +235,25 @@
 
     if (command === "next" || command === "previous") {
       const action = command === "next" ? "nexttrack" : "previoustrack";
+      const seekAction = command === "next" ? "seekforward" : "seekbackward";
+      const offset = normalizedSeekOffset(message.offset);
       commandViaMediaSession(action).then(function (result) {
-        if (!result || !result.success) {
-          // Pages such as YouTube do not register nexttrack/previoustrack.
-          // Seeking in the selected tab is still better than a browser-wide
-          // MediaRemote fallback, which can hit another media tab.
-          result = seekFallback(command) || result;
+        if (result && result.success) {
+          scheduleState();
+          sendResponse(result);
+          return;
         }
-        scheduleState();
-        sendResponse(result);
+        // Pages such as YouTube do not register nexttrack/previoustrack. A
+        // page seek is still better than a browser-wide MediaRemote fallback,
+        // which can hit another media tab. Prefer the Media Session seek
+        // handler with the system client's interval, then the media element.
+        commandViaMediaSession(seekAction, null, offset).then(function (seekResult) {
+          if (!seekResult || !seekResult.success) {
+            seekResult = seekFallback(command, offset) || seekResult || result;
+          }
+          scheduleState();
+          sendResponse(seekResult);
+        });
       });
       return true;
     }

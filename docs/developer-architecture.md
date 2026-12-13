@@ -94,11 +94,11 @@ it is loaded only by the XPC-side adapter runner.
 | [`BSActiveTab`](../BeardedSpice/BSActiveTab.m) | Stores the selected adapter, dispatches toggle/next/previous/favorite, shows notifications | `TabAdapter`, `CommandRouter`, `BSVolumeControlProtocol` | `AppDelegate` |
 | [`TabAdapter`](../BeardedSpice/TabAdapter.h) | Common player contract: metadata, playback state, activation, tab toggle and volume hooks | `runningSBApplication`, `BSTrack` | All player adapters |
 | [`runningSBApplication`](../BeardedSpice/runningSBApplication.m) | Activation/deactivation of the owning application, KVO on `isActive`, previous-app restore | AppKit, `NSRunningApplication` | `TabAdapter` and bridge/native players |
-| [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | Routes a command to the bridge, a targeted MediaRemote transaction, or the adapter fallback path | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting` | `BSActiveTab`, bridge/native adapters |
+| [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | System First command routing: targeted MediaRemote for a matched client, bridge page command as fallback, and automatic pause-all on play/pause | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting`, `BrowserTargetResolver` | `BSActiveTab`, bridge/native adapters, Sonos |
 | [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
 | [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; System First metadata/artwork merge, Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
 | `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` and merges the matched MediaRemote metadata and artwork (System First) | `BrowserBridgeService`, `NowPlayingCoordinator`, `BrowserTargetResolver`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
-| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, unit tests; not wired into live command routing |
+| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata, artwork and command routing from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, `CommandRouter`, unit tests |
 | [`NowPlayingCoordinator`](../BeardedSpice/Services/NowPlayingCoordinator.swift) | App-side XPC facade and cache for health, snapshots, artwork files and synchronous command helpers | `NowPlayingXPCClient`, shared Now Playing models, app Caches | `CommandRouter`, `AppDelegate`, `NowPlayingNativeTabs`, `NowPlayingBrowserTabs` |
 | [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot and prefetches playing clients' artwork; filters browsers, Sonos, system agents and helpers | `NowPlayingCoordinator`, `CommandRouter` | `AppDelegate.playerTabs` |
 | [`NowPlayingNativeTabAdapter`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Generic native player backed by a targeted MediaRemote client; System First artwork, playback and commands | `TabAdapter`, `CommandRouter`, `NowPlayingCoordinator`, `runningSBApplication` | `NowPlayingNativeTabs` |
@@ -185,14 +185,23 @@ generic native players from the MediaRemote client list and Sonos rooms.
 
 ```text
 BSActiveTab.toggle / next / previous / favorite
-  → CommandRouter
-      ├─ BrowserBridgeTabAdapter → bridge `command` message → extension
+  → CommandRouter (System First)
+      ├─ matched MediaRemote client → targeted XPC transaction
+      ├─ BrowserBridgeTabAdapter without a usable match → bridge `command` → extension
       ├─ NowPlayingNativeTabAdapter → targeted MediaRemote XPC transaction
       └─ TabAdapter method (fallback, Sonos)
+
+play/pause toggle
+  → CommandRouter.pauseOtherPlayingPlayers(excluding: selected)
+      ├─ other matched / native clients → targeted pause
+      ├─ unmatched browser tabs → bridge `pause`
+      └─ playing Sonos rooms → TabAdapter.pause()
+  → selected player's command
 ```
 
 The router never changes `activeApp.activeTab`; it only delivers the command for
-the selection that was already made. See
+the selection that was already made. A bridge tab with a confident MediaRemote
+match never uses the page transport first. See
 [Now Playing target resolver and player sources](nowplaying-target-resolver.md).
 
 ### Browser bridge

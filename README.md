@@ -47,6 +47,8 @@ Beardie supports player control with the standard media keys of Apple keyboards.
 
 Beardie tries to automatically guess which *player* it should control for you. When you press any Beardie shortcut or media key, it will automatically control the player currently playing media. If no player is playing, it will try to control the frontmost player or the player selected in the menu.
 
+When several players are playing, a play/pause action pauses the other players and leaves the selected player as the target of the toggle. Matched players are paused through the macOS Now Playing system; unmatched browser tabs and Sonos rooms use their own adapters.
+
 ### Keyboard Shortcuts
 
 Beardie comes with a handy list of Keyboard Shortcuts that can be configured under the `Shortcuts` tab of the Beardie Preferences. Here is a default setting:
@@ -68,7 +70,7 @@ Beardie will automatically notify you when a new release is available.
 - **Chrome/Chromium** and browsers based on Chromium that support Chrome extensions.
 - **Safari**.
 
-The Now Playing extension uses the page's HTML media elements and the Media Session API, so it is not limited to a fixed list of sites. Media Session-only players such as SoundCloud are supported as well. For a browser track with a confident macOS Now Playing match, playing or paused, Beardie prefers the system metadata and cover art and falls back to the page when no confident match exists. Notification covers are normalized to JPEG, so AVIF and TIFF artwork are supported.
+The Now Playing extension uses the page's HTML media elements and the Media Session API, so it is not limited to a fixed list of sites. Media Session-only players such as SoundCloud are supported as well. For a browser track with a confident macOS Now Playing match, playing or paused, Beardie prefers the system metadata, cover art and command transport and falls back to the page when no confident match exists. Next/Previous use the macOS skip interval when the system player reports one. Notification covers are normalized to JPEG, so AVIF and TIFF artwork are supported.
 
 ### Supported native players
 

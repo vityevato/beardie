@@ -140,7 +140,13 @@ enum BrowserBridgeOutgoingMessage {
         ])
     }
 
-    static func command(requestId: String, tabId: Int, command: String, position: Double? = nil) -> Data? {
+    static func command(
+        requestId: String,
+        tabId: Int,
+        command: String,
+        position: Double? = nil,
+        offset: Double? = nil
+    ) -> Data? {
         var object: [String: Any] = [
             "type": "command",
             "requestId": requestId,
@@ -149,6 +155,9 @@ enum BrowserBridgeOutgoingMessage {
         ]
         if let position {
             object["position"] = position
+        }
+        if let offset {
+            object["offset"] = offset
         }
         return encode(object)
     }

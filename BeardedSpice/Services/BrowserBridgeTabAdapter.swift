@@ -603,6 +603,15 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         withSnapshot { $0.browserBundleIdentifier }
     }
 
+    /// The confidently matched system client for this tab, if any.
+    ///
+    /// The match is produced by `BrowserTargetResolver.resolveClient` during
+    /// the player refresh and is valid for any playback state. Command routing
+    /// targets this client first; the bridge page command is only a fallback.
+    var systemClient: NowPlayingClient? {
+        withSnapshot { $0.systemClient }
+    }
+
     static func pruneRaisedTabs(keeping keys: Set<String>) {
         stateLock.lock()
         raisedKeys.formIntersection(keys)

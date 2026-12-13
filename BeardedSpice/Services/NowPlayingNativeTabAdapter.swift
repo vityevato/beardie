@@ -306,14 +306,19 @@ final class NowPlayingNativeTabs: NSObject {
     }
 
     private static func isExcluded(bundleIdentifier: String, bridgeBundles: Set<String>) -> Bool {
-        if bridgeBundles.contains(bundleIdentifier) {
-            return true
-        }
-        if browserBundles.contains(bundleIdentifier)
-            || excludedBundles.contains(bundleIdentifier) {
-            return true
-        }
-        return bundleIdentifier.contains("helper")
+        bridgeBundles.contains(bundleIdentifier)
+            || excludedBundles.contains(bundleIdentifier)
+            || isBrowserBundle(bundleIdentifier)
+    }
+
+    /// True for browsers and browser helper processes. Browser players come
+    /// from the browser bridge, not from the generic native source. The
+    /// command router uses the same classification when it counts players for
+    /// automatic pause-all.
+    static func isBrowserBundle(_ bundleIdentifier: String) -> Bool {
+        let bundleIdentifier = bundleIdentifier.lowercased()
+        return browserBundles.contains(bundleIdentifier)
+            || bundleIdentifier.contains("helper")
             || bundleIdentifier.hasPrefix("com.apple.webkit")
             || bundleIdentifier.contains("chrome")
             || bundleIdentifier.contains("chromium")

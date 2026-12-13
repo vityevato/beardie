@@ -118,9 +118,41 @@ enum NowPlayingParser {
             return NowPlayingCommand(
                 identifier: identifier,
                 name: normalizedString(command["name"]),
-                enabled: (command["enabled"] as? NSNumber)?.boolValue ?? true
+                enabled: (command["enabled"] as? NSNumber)?.boolValue ?? true,
+                options: parseOptions(command["options"])
             )
         }
+    }
+
+    /// Copies the raw command info options. Preferred intervals live under
+    /// `kMRMediaRemoteCommandInfoPreferredIntervalsKey` and are extracted by the
+    /// model; keeping the rest of the dictionary lets diagnostics and future
+    /// command features read the same payload without another parser change.
+    private static func parseOptions(_ value: Any?) -> [String: NowPlayingCommandOptionValue]? {
+        guard let dictionary = value as? [String: Any], !dictionary.isEmpty else {
+            return nil
+        }
+        let options = dictionary.compactMapValues { parseOptionValue($0) }
+        return options.isEmpty ? nil : options
+    }
+
+    private static func parseOptionValue(_ value: Any) -> NowPlayingCommandOptionValue? {
+        if let number = value as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                return .bool(number.boolValue)
+            }
+            return .number(number.doubleValue)
+        }
+        if let string = value as? String {
+            return .string(string)
+        }
+        if let dictionary = value as? [String: Any] {
+            return .object(dictionary.compactMapValues { parseOptionValue($0) })
+        }
+        if let array = value as? [Any] {
+            return .array(array.compactMap { parseOptionValue($0) })
+        }
+        return nil
     }
 
     private static func decodeArtwork(_ value: Any?, cache: ArtworkCache?) -> String? {

@@ -3,6 +3,7 @@
 - Date: 2026-11-28.
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
   2026-12-10; System First metadata update: 2026-12-13; System First artwork
+  update: 2026-12-13; System First commands and preferred-interval page seek
   update: 2026-12-13.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
@@ -139,10 +140,12 @@ Server to client:
   shim exchange DOM CustomEvents. The same shim publishes Media Session
   metadata to the isolated world through `window.postMessage` (see
   [Page metadata and the Safari MAIN-world bridge](#page-metadata-and-the-safari-main-world-bridge)).
-  If the page has no handler but has an
-  audio/video element, the content script seeks that element by 15 seconds. A
-  browser-wide MediaRemote fallback is skipped when the browser has more than
-  one media tab.
+  `command` may carry `offset`, the system client's preferred skip interval in
+  seconds. If the page has no `nexttrack`/`previoustrack` handler, the content
+  script tries the `seekforward`/`seekbackward` handler with that offset, then
+  seeks the audio/video element (offset, otherwise the existing 15 seconds).
+  The page command is a fallback only: the app targets the matched MediaRemote
+  client first and never uses a browser-wide MediaRemote fallback.
 
 Timestamps in tab state are JavaScript epoch milliseconds; the Swift decoder
 uses `.millisecondsSince1970`.
@@ -383,6 +386,15 @@ for each dev session.
   notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
   `UNErrorDomain` 101. Paused System First matching is covered by unit tests;
   live paused verification is pending the user shortcut on the current build.
+- System First commands (2026-12-13): `BeardieTests` 108/108. The command
+  router now tries the matched system client before the bridge for toggle,
+  play/pause, next/previous and favorite, in any playback state. The
+  `offset` field carries the client's preferred skip interval to the page
+  seek fallback. Live Safari verification is pending the session steps in
+  `.agents/skills/beardie-safari-extension-testing/SKILL.md`: register the
+  appex from this build, enable **Allow Unsigned Extensions** and the
+  extension (Allow on All Websites), reload the Koel page, then run
+  next/previous, toggle, paused-tab and two-tab cases.
 
 ## Known limitations
 
@@ -395,9 +407,11 @@ for each dev session.
   see `docs/nowplaying-target-resolver.md`.
 - Content-script commands: play/pause/toggle/seek operate on the primary media
   element; next/previous invoke the page's Media Session handlers through the
-  MAIN-world shim, then seek the primary media element by 15 seconds when no
-  handler is registered. Site-specific actions that are not exposed as Media
-  Session handlers are not reachable generically.
+  MAIN-world shim, then `seekforward`/`seekbackward` with the system client's
+  preferred interval, then seek the primary media element. Site-specific
+  actions that are not exposed as Media Session handlers are not reachable
+  generically. The page path runs only when the selected tab has no confident
+  system match or the targeted MediaRemote command is unavailable.
 - Safari supports `world: "MAIN"` only for dynamically registered content
   scripts, not for the MV2 manifest used here. The background registers
   `shared/mediasession-main.js` through `browser.scripting`; Safari E2E

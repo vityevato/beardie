@@ -213,7 +213,7 @@
       const result = handler({
         action: action,
         seekTime: typeof detail.position === "number" ? detail.position : undefined,
-        seekOffset: undefined
+        seekOffset: typeof detail.offset === "number" ? detail.offset : undefined
       });
       if (result && typeof result.then === "function") {
         result.then(
