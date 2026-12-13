@@ -137,8 +137,12 @@ Server to client:
   `next`/`previous` go through a MAIN-world Media Session shim
   (`shared/mediasession-main.js`) that wraps the page's
   `navigator.mediaSession.setActionHandler`; the isolated content script and the
-  shim exchange DOM CustomEvents. The same shim publishes Media Session
-  metadata to the isolated world through `window.postMessage` (see
+  shim exchange DOM CustomEvents. `play`/`pause`/`toggle` first use the
+  MAIN-world audio command channel so detached media elements and Web Audio
+  sources are controlled too (see
+  [MAIN-world audio command channel](#main-world-audio-command-channel)). The
+  same shim publishes Media Session metadata to the isolated world through
+  `window.postMessage` (see
   [Page metadata and the Safari MAIN-world bridge](#page-metadata-and-the-safari-main-world-bridge)).
   `command` may carry `offset`, the system client's preferred skip interval in
   seconds. If the page has no `nexttrack`/`previoustrack` handler, the content
@@ -237,6 +241,35 @@ Update mechanics:
 - `content.js` recursively scans open shadow roots for `audio`/`video` elements
   and attaches the media event listeners inside discovered roots. Closed
   shadow roots remain inaccessible; they must not be guessed or traversed.
+
+### MAIN-world audio command channel
+
+Safari's isolated content script cannot pause a detached `Audio` object or a
+Web Audio source. For `play`, `pause` and `toggle`, the content script therefore
+asks the MAIN-world shim first:
+
+- it dispatches `beardie-nowplaying-audio-hello`; the shim answers with
+  `beardie-nowplaying-audio-result` carrying a nonce;
+- it sends `beardie-nowplaying-audio-command` with
+  `{ requestId, nonce, command }`; the shim answers on
+  `beardie-nowplaying-audio-result` with `{ success, reason, before, after,
+  pausedMedia, resumedContexts, clickedPlayControl, errors, nonce }`.
+
+The shim pauses every tracked attached or detached media element, calls
+`Howler.pause()` when present, and suspends running Web Audio contexts. `play`
+resumes suspended contexts, restarts the last active media element, resumes
+Howler and clicks a visible Play control only when activity is still absent.
+The nonce rotates after every accepted command; an invalid nonce is rejected
+without touching page audio. The content script falls back to the page element
+or Media Session handler only when the shim is unavailable or rejects the
+command, and reports `transport: "main-audio"` on success.
+
+The app's bridge command goes to the frame that reported the effective media.
+A successful page toggle therefore exercises this channel from the app, not
+only from a direct page probe. On 2026-12-13 the app logged
+`transport=page command=toggle ... result=true` and the MAIN result reported
+`command=pause`, `reason=paused`, `before.playing=true`, `after.playing=false`
+for Koel while YouTube stayed independent.
 
 Chrome declares the MAIN-world script in `chrome/manifest.json`. Safari
 registers the same file from the background with
@@ -465,10 +498,13 @@ for each dev session.
   the full two-playing-tab pause-all check remains pending. The validation path
   is unit-tested (116 tests).
 - Browser playback-state bridge (2026-12-13): `node --test
-  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 7/7:
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 11/11:
   bridged `playbackState=playing` with no element, hidden unloaded element
-  handling, page audio activity, open shadow-root media, MAIN-world shim
-  playbackState, detached media activity and Web Audio buffer sources.
+  handling, page audio activity, the runtime toggle invoking the MAIN audio
+  channel (app-path invocation), open shadow-root media, MAIN-world shim
+  playbackState, detached media activity, Web Audio buffer sources, the audio
+  command channel pause/resume with nonce rotation, invalid-nonce rejection and
+  Web Audio suspend/resume.
   After reloading Koel with the rebuilt appex, the bridge reported
   `state ... media=2 [YouTube | Sicker by Niniola]`; Koel tab `#6063` had
   `playbackState = "playing"`, `position = 1.1597012906607354`,
@@ -487,6 +523,23 @@ for each dev session.
   Koel remained playing while YouTube was paused; the page-toggle transport
   could not reach the selected tab. This is a command-transport limitation,
   not a playback-state classification failure.
+- MAIN audio command channel live check (2026-12-13, Koel `#10862` and YouTube
+  `#10860`): the earlier failure was a stale injected content script after the
+  extension update. Relaunching the signed worktree app restarted the Safari
+  extension process (appex PID changed) and loaded the updated content script;
+  both tabs were then playing. The selected toggle logged
+  `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`, then
+  `transport=system command=toggle result=unavailable
+  reason=no-confident-match; trying page`, `bridge toggle sent to tab 10862`,
+  and `transport=page command=toggle ... result=true`. The MAIN result was
+  `command=pause`, `success=true`, `reason=paused`, `before.playing=true`,
+  `after.playing=false`, with the detached Koel audio listed; YouTube was
+  paused by pause-all and the selected Koel tab was excluded. The immediate
+  toggle used the same page transport and returned a MAIN `command=play`,
+  `success=true`, `reason=playing`, `resumedContexts=1`; bridge
+  `isPlaying=YES`. A further toggle paused through the system path with
+  `post-check ... playing=false result=match`. `logState` ended with
+  `NowPlaying health: adapter=true, targeted=true, clients=2, error=none`.
 
 ## Known limitations
 

@@ -13,10 +13,14 @@ const shared = path.join(__dirname, "..", "shared");
 const contentSource = fs.readFileSync(path.join(shared, "content.js"), "utf8");
 const shimSource = fs.readFileSync(path.join(shared, "mediasession-main.js"), "utf8");
 
+const AUDIO_COMMAND_EVENT = "beardie-nowplaying-audio-command";
+const AUDIO_RESULT_EVENT = "beardie-nowplaying-audio-result";
+const AUDIO_HELLO_EVENT = "beardie-nowplaying-audio-hello";
+
 class FakeEvent {
-  constructor(type, detail) {
+  constructor(type, init) {
     this.type = type;
-    this.detail = detail;
+    this.detail = init && init.detail;
     this.source = null;
   }
 }
@@ -44,7 +48,10 @@ function makeRoot({ media = [], elements = [] } = {}) {
       }
       return [];
     },
-    dispatchEvent() {
+    dispatchEvent(event) {
+      for (const listener of listeners.get(event && event.type) || []) {
+        listener(event);
+      }
       return true;
     },
   };
@@ -73,7 +80,6 @@ function loadContent({
   const commandListeners = [];
   const documentRoot = makeRoot({ media, elements: [] });
   documentRoot.title = title;
-  documentRoot.dispatchEvent = () => true;
   if (configureDocument) {
     configureDocument(documentRoot);
   }
@@ -132,11 +138,50 @@ function loadContent({
     }
   }
 
-  return { messages, postBridgedMetadata, documentRoot, mediaSession };
+  return {
+    messages,
+    postBridgedMetadata,
+    documentRoot,
+    mediaSession,
+    commandListeners
+  };
 }
 
 function waitForState() {
   return new Promise((resolve) => setTimeout(resolve, 260));
+}
+
+function installMainAudioShim(documentRoot, { nonce = "test-nonce" } = {}) {
+  const helloRequests = [];
+  const commands = [];
+
+  documentRoot.addEventListener(AUDIO_HELLO_EVENT, (event) => {
+    helloRequests.push(event.detail);
+    documentRoot.dispatchEvent(new FakeEvent(AUDIO_RESULT_EVENT, {
+      detail: {
+        requestId: event.detail.requestId,
+        nonce: nonce,
+        type: "hello"
+      }
+    }));
+  });
+
+  documentRoot.addEventListener(AUDIO_COMMAND_EVENT, (event) => {
+    commands.push(event.detail);
+    documentRoot.dispatchEvent(new FakeEvent(AUDIO_RESULT_EVENT, {
+      detail: {
+        requestId: event.detail.requestId,
+        nonce: nonce + "-" + commands.length,
+        command: event.detail.command,
+        success: true,
+        reason: event.detail.command === "toggle" ? "paused" : "playing",
+        before: { playing: true, mediaCount: 1, webAudioCount: 0 },
+        after: { playing: false, mediaCount: 0, webAudioCount: 0 }
+      }
+    }));
+  });
+
+  return { helloRequests, commands };
 }
 
 test("bridged Media Session playbackState=playing wins with no media element", async () => {
@@ -224,6 +269,39 @@ test("page audio activity reports playing even when Media Session is paused", as
   assert.equal(state.playbackState, "playing");
 });
 
+test("runtime toggle command uses the MAIN audio channel", async () => {
+  const element = makeElement({ paused: false, currentTime: 30, duration: 200 });
+  element.pauseCalls = 0;
+  element.pause = () => {
+    element.pauseCalls += 1;
+    element.paused = true;
+  };
+
+  const content = loadContent({ media: [element] });
+  const shim = installMainAudioShim(content.documentRoot);
+  const listener = content.commandListeners[0];
+  assert.ok(listener);
+
+  const response = await new Promise((resolve) => {
+    const keepAlive = listener(
+      { type: "command", command: "toggle" },
+      {},
+      resolve
+    );
+    assert.equal(keepAlive, true);
+  });
+
+  assert.equal(shim.helloRequests.length, 1);
+  assert.match(shim.helloRequests[0].requestId, /^beardie-/);
+  assert.equal(shim.commands.length, 1);
+  assert.equal(shim.commands[0].command, "toggle");
+  assert.equal(shim.commands[0].nonce, "test-nonce");
+  assert.equal(response.success, true);
+  assert.equal(response.transport, "main-audio");
+  assert.equal(response.reason, "paused");
+  assert.equal(element.pauseCalls, 0);
+});
+
 test("open shadow-root media element is discovered and reports playing", () => {
   const audio = makeElement({ paused: false, currentTime: 42, duration: 180 });
   const shadowRoot = makeRoot({ media: [audio] });
@@ -286,6 +364,8 @@ test("main-world shim publishes Media Session playbackState with metadata", () =
     navigator: { mediaSession: session },
     window: windowMock,
     CustomEvent: FakeEvent,
+    setTimeout,
+    clearTimeout,
     setInterval() {
       return 0;
     },
@@ -327,6 +407,8 @@ function loadShimGlobals(extraGlobals = {}) {
     },
     window: windowMock,
     CustomEvent: FakeEvent,
+    setTimeout,
+    clearTimeout,
     setInterval() {
       return 0;
     },
@@ -334,7 +416,72 @@ function loadShimGlobals(extraGlobals = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(shimSource, sandbox);
-  return { messages, sandbox, windowMock };
+  return { messages, sandbox, windowMock, documentRoot };
+}
+
+function waitForAudioResult(documentRoot, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const listener = (event) => {
+      documentRoot.removeEventListener(AUDIO_RESULT_EVENT, listener);
+      clearTimeout(timer);
+      resolve(event.detail);
+    };
+    const timer = setTimeout(() => {
+      documentRoot.removeEventListener(AUDIO_RESULT_EVENT, listener);
+      reject(new Error("audio result timeout"));
+    }, timeoutMs);
+    documentRoot.addEventListener(AUDIO_RESULT_EVENT, listener);
+  });
+}
+
+async function audioCommand(documentRoot, command, nonce) {
+  const resultPromise = waitForAudioResult(documentRoot);
+  documentRoot.dispatchEvent({
+    type: AUDIO_COMMAND_EVENT,
+    detail: { requestId: "command-" + Math.random(), nonce, command }
+  });
+  return resultPromise;
+}
+
+async function audioNonce(documentRoot) {
+  const resultPromise = waitForAudioResult(documentRoot);
+  documentRoot.dispatchEvent({
+    type: AUDIO_HELLO_EVENT,
+    detail: { requestId: "hello-" + Math.random() }
+  });
+  const result = await resultPromise;
+  return result.nonce;
+}
+
+function makeFakeMediaClass() {
+  return class FakeMedia extends EventTarget {
+    constructor() {
+      super();
+      this.paused = true;
+      this.ended = false;
+      this.readyState = 0;
+      this.currentTime = 0;
+      this.duration = NaN;
+      this.volume = 1;
+      this.muted = false;
+      this.currentSrc = "https://example.test/audio.mp3";
+      this.id = "detached-audio";
+      this.tagName = "AUDIO";
+      this.isConnected = false;
+    }
+
+    play() {
+      this.paused = false;
+      this.ended = false;
+      this.readyState = 4;
+      this.currentTime = 1;
+      this.duration = 100;
+    }
+
+    pause() {
+      this.paused = true;
+    }
+  };
 }
 
 test("main-world shim tracks detached media play/pause activity", () => {
@@ -416,4 +563,95 @@ test("main-world shim tracks Web Audio buffer sources", () => {
   source.stop();
   const stoppedPayload = messages.at(-1);
   assert.equal(stoppedPayload.metadata.audioActivity.playing, false);
+});
+
+test("audio command channel pauses and resumes detached media with nonce rotation", async () => {
+  const FakeMedia = makeFakeMediaClass();
+  const { documentRoot } = loadShimGlobals({
+    globals: { HTMLMediaElement: FakeMedia, EventTarget, Event },
+  });
+  const element = new FakeMedia();
+  element.play();
+  element.dispatchEvent(new Event("playing"));
+
+  const nonce = await audioNonce(documentRoot);
+  const pauseResult = await audioCommand(documentRoot, "pause", nonce);
+
+  assert.equal(pauseResult.success, true);
+  assert.equal(pauseResult.after.playing, false);
+  assert.equal(pauseResult.pausedMedia.length, 1);
+  assert.equal(element.paused, true);
+  assert.notEqual(pauseResult.nonce, nonce);
+
+  const playResult = await audioCommand(documentRoot, "play", pauseResult.nonce);
+  assert.equal(playResult.success, true);
+  assert.equal(playResult.after.playing, true);
+  assert.equal(element.paused, false);
+});
+
+test("audio command channel rejects an invalid nonce", async () => {
+  const FakeMedia = makeFakeMediaClass();
+  const { documentRoot } = loadShimGlobals({
+    globals: { HTMLMediaElement: FakeMedia, EventTarget, Event },
+  });
+  const element = new FakeMedia();
+  element.play();
+  element.dispatchEvent(new Event("playing"));
+
+  const result = await audioCommand(documentRoot, "pause", "invalid-nonce");
+  assert.equal(result.success, false);
+  assert.equal(result.reason, "invalid-nonce");
+  assert.equal(element.paused, false);
+});
+
+test("audio command channel suspends and resumes Web Audio sources", async () => {
+  class FakeSource extends EventTarget {
+    start() {
+      this.started = true;
+    }
+
+    stop() {
+      this.stopped = true;
+    }
+  }
+
+  class FakeAudioContext {
+    constructor() {
+      this.state = "running";
+      this.sampleRate = 44100;
+    }
+
+    createBufferSource() {
+      return new FakeSource();
+    }
+
+    suspend() {
+      this.state = "suspended";
+      return Promise.resolve();
+    }
+
+    resume() {
+      this.state = "running";
+      return Promise.resolve();
+    }
+  }
+
+  const { documentRoot } = loadShimGlobals({
+    globals: { AudioContext: FakeAudioContext, EventTarget, Event },
+    window: { AudioContext: FakeAudioContext },
+  });
+  const context = new FakeAudioContext();
+  const source = context.createBufferSource();
+  source.start();
+
+  const nonce = await audioNonce(documentRoot);
+  const pauseResult = await audioCommand(documentRoot, "pause", nonce);
+  assert.equal(pauseResult.success, true);
+  assert.equal(pauseResult.after.playing, false);
+  assert.equal(context.state, "suspended");
+
+  const playResult = await audioCommand(documentRoot, "play", pauseResult.nonce);
+  assert.equal(playResult.success, true);
+  assert.equal(playResult.after.playing, true);
+  assert.equal(context.state, "running");
 });

@@ -12,9 +12,16 @@
   const METADATA_SOURCE = "beardie-nowplaying";
   const METADATA_TYPE = "mediaSessionMetadata";
   const METADATA_REQUEST_EVENT = "beardie-nowplaying-metadata-request";
+  const AUDIO_COMMAND_EVENT = "beardie-nowplaying-audio-command";
+  const AUDIO_RESULT_EVENT = "beardie-nowplaying-audio-result";
+  const AUDIO_HELLO_EVENT = "beardie-nowplaying-audio-hello";
   let bridgedMetadata = null;
   let bridgedPlaybackState = null;
   let bridgedAudioActivity = null;
+  let audioBridgeNonce = null;
+  let audioBridgeHelloPromise = null;
+  let audioBridgeRequestCounter = 0;
+  const audioBridgePending = new Map();
   const OBSERVED_ROOTS = new WeakSet();
   const MEDIA_EVENTS = [
     "play",
@@ -219,6 +226,146 @@
 
   attachStateListeners(document);
 
+  document.addEventListener(AUDIO_RESULT_EVENT, function (event) {
+    const detail = event && event.detail;
+    if (!detail || !detail.requestId) {
+      return;
+    }
+    if (typeof detail.nonce === "string" && detail.nonce) {
+      audioBridgeNonce = detail.nonce;
+    }
+    const pending = audioBridgePending.get(detail.requestId);
+    if (pending) {
+      audioBridgePending.delete(detail.requestId);
+      pending(detail);
+    }
+  });
+
+  function requestAudioBridgeEvent(eventName, command, timeoutMs) {
+    return new Promise(function (resolve) {
+      const requestId = "beardie-" + (++audioBridgeRequestCounter) + "-" +
+        Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      const timer = setTimeout(function () {
+        audioBridgePending.delete(requestId);
+        resolve({ success: false, reason: "timeout" });
+      }, timeoutMs);
+      audioBridgePending.set(requestId, function (detail) {
+        clearTimeout(timer);
+        resolve(detail);
+      });
+      try {
+        document.dispatchEvent(new CustomEvent(eventName, {
+          detail: {
+            requestId: requestId,
+            nonce: audioBridgeNonce,
+            command: command
+          }
+        }));
+      } catch (error) {
+        clearTimeout(timer);
+        audioBridgePending.delete(requestId);
+        resolve({ success: false, reason: String(error) });
+      }
+    });
+  }
+
+  function ensureAudioBridge() {
+    if (audioBridgeNonce) {
+      return Promise.resolve(true);
+    }
+    if (!audioBridgeHelloPromise) {
+      audioBridgeHelloPromise = requestAudioBridgeEvent(AUDIO_HELLO_EVENT, null, 700)
+        .then(function (result) {
+          if (result && typeof result.nonce === "string" && result.nonce) {
+            audioBridgeNonce = result.nonce;
+            return true;
+          }
+          audioBridgeHelloPromise = null;
+          return false;
+        });
+    }
+    return audioBridgeHelloPromise;
+  }
+
+  function requestAudioBridgeCommand(command) {
+    return ensureAudioBridge().then(function (available) {
+      if (!available) {
+        return { success: false, reason: "no-shim" };
+      }
+      return requestAudioBridgeEvent(AUDIO_COMMAND_EVENT, command, 1800);
+    });
+  }
+
+  function handleAudioBridgeCommand(command, element, sendResponse) {
+    requestAudioBridgeCommand(command).then(function (bridgeResult) {
+      if (bridgeResult && bridgeResult.success) {
+        scheduleState();
+        sendResponse({
+          success: true,
+          transport: "main-audio",
+          reason: bridgeResult.reason,
+          state: bridgeResult.after
+        });
+        return;
+      }
+
+      const bridgeReason = bridgeResult ? bridgeResult.reason : "no-shim";
+      const canFallbackToPage =
+        !bridgeResult ||
+        bridgeReason === "no-shim" ||
+        bridgeReason === "timeout" ||
+        bridgeReason === "invalid-nonce" ||
+        bridgeReason === "unsupported-command";
+
+      if (!canFallbackToPage) {
+        sendResponse({
+          success: false,
+          error: "main-audio:" + bridgeReason,
+          transport: "main-audio",
+          state: bridgeResult ? bridgeResult.after : null
+        });
+        return;
+      }
+
+      if (element) {
+        try {
+          switch (command) {
+            case "play":
+              element.play();
+              break;
+            case "pause":
+              element.pause();
+              break;
+            case "toggle":
+              if (element.paused) {
+                element.play();
+              } else {
+                element.pause();
+              }
+              break;
+          }
+          scheduleState();
+          sendResponse({ success: true, transport: "element" });
+        } catch (error) {
+          sendResponse({ success: false, error: String(error) });
+        }
+        return;
+      }
+
+      const action = command === "toggle"
+        ? ((navigator.mediaSession && navigator.mediaSession.playbackState === "playing")
+          ? "pause"
+          : "play")
+        : command;
+      commandViaMediaSession(action).then(function (result) {
+        scheduleState();
+        sendResponse(result);
+      });
+    }).catch(function (error) {
+      sendResponse({ success: false, error: "main-audio:" + String(error) });
+    });
+  }
+
   window.addEventListener("message", function (event) {
     if (!event || (event.source && event.source !== window)) {
       return;
@@ -322,6 +469,11 @@
     const command = message.command;
     const element = primaryMediaElement();
 
+    if (command === "play" || command === "pause" || command === "toggle") {
+      handleAudioBridgeCommand(command, element, sendResponse);
+      return true;
+    }
+
     if (command === "next" || command === "previous") {
       const action = command === "next" ? "nexttrack" : "previoustrack";
       const seekAction = command === "next" ? "seekforward" : "seekbackward";
@@ -348,37 +500,12 @@
     }
 
     if (!element) {
-      if (command === "play" || command === "pause" || command === "toggle") {
-        const action = command === "toggle"
-          ? ((navigator.mediaSession && navigator.mediaSession.playbackState === "playing")
-            ? "pause"
-            : "play")
-          : command;
-        commandViaMediaSession(action).then(function (result) {
-          scheduleState();
-          sendResponse(result);
-        });
-        return true;
-      }
       sendResponse({ success: false, error: "no-media-element" });
       return false;
     }
 
     try {
       switch (command) {
-        case "play":
-          element.play();
-          break;
-        case "pause":
-          element.pause();
-          break;
-        case "toggle":
-          if (element.paused) {
-            element.play();
-          } else {
-            element.pause();
-          }
-          break;
         case "seek":
           if (typeof message.position === "number") {
             element.currentTime = message.position;

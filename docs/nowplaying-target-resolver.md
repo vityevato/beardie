@@ -504,10 +504,12 @@ items:
   retry, an unchanged page result → `false`, and an unchanged post-pause state
   → page pause. The suite is 116 tests.
 - Browser playback-state bridge (2026-12-13): `node --test
-  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 7/7:
-  bridged playing with no element, hidden unloaded elements, page activity,
-  open shadow-root media, shim playbackState, detached media and Web Audio
-  buffer sources. Swift tests remain 116/116.
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 11/11:
+  bridged playing with no element, hidden unloaded elements, page activity, the
+  app-path runtime toggle invoking the MAIN audio channel, open shadow-root
+  media, shim playbackState, detached media, Web Audio buffer sources, command
+  channel pause/resume with nonce rotation, invalid-nonce rejection and Web
+  Audio suspend/resume. Swift tests remain 116/116.
 - Live playback-state verification (2026-12-13, Koel reloaded with the rebuilt
   appex): after the visibility/activity fix, Koel tab `#6063` reported
   `playbackState = "playing"`, `position = 1.1597012906607354`,
@@ -525,6 +527,23 @@ items:
   Koel remained playing while YouTube paused. The playback-state fix passed;
   the page-command transport to the selected tab failed. No cleanup was
   performed.
+- Live MAIN audio command channel (2026-12-13, Koel `#10862` and YouTube
+  `#10860`): the earlier page-toggle failure came from a stale injected content
+  script after the extension update, not from the command protocol. Relaunching
+  the signed worktree app restarted the Safari extension process (appex PID
+  changed) and loaded the updated content script. With both tabs playing, the
+  selected toggle logged `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`,
+  `transport=system ... no-confident-match; trying page`,
+  `bridge toggle sent to tab 10862`, and
+  `transport=page ... result=true`. The MAIN shim result was `command=pause`,
+  `success=true`, `reason=paused`, `before.playing=true`, `after.playing=false`
+  for the detached Koel audio; YouTube was paused by pause-all and Koel was
+  still playing when the selected toggle ran. The immediate toggle used the
+  page transport and returned MAIN `command=play`, `success=true`,
+  `reason=playing`, `resumedContexts=1`; bridge `isPlaying=YES`. A further
+  toggle paused through the system path with `post-check ... result=match`.
+  `logState` ended
+  `NowPlaying health: adapter=true, targeted=true, clients=2, error=none`.
 - Live command-time validation (2026-12-13, one media tab): after rebuilding
   and re-registering the signed worktree appex, the Koel tab logged
   `client-check selected=...#13050|com.apple.Safari#82537 current=...
