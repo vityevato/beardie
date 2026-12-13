@@ -5,6 +5,9 @@
 //  Copyright © 2026 GPL v3 http://www.gnu.org/licenses/gpl.html
 //
 
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import Beardie
@@ -97,6 +100,59 @@ final class NowPlayingTests: XCTestCase {
         XCTAssertTrue(safari.hasArtwork)
         XCTAssertEqual(cache.data(for: fingerprint), artwork)
         XCTAssertEqual(cache.count, 1)
+    }
+
+    func testArtworkRequestIdentifierFallsBackToMimeIdentity() {
+        let client = NowPlayingClient(
+            sourceIdentifier: "com.apple.Safari#999",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            processIdentifier: 999,
+            displayName: "Safari",
+            title: "Track",
+            artist: "Artist",
+            album: "Album",
+            isPlaying: true,
+            playbackRate: 1,
+            duration: 100,
+            elapsedTime: 1,
+            timestamp: nil,
+            supportedCommands: [],
+            artworkMimeType: "image/tiff",
+            artworkFingerprint: nil
+        )
+
+        XCTAssertTrue(client.hasArtwork)
+        XCTAssertEqual(
+            client.artworkRequestIdentifier,
+            "request:com.apple.Safari#999|image/tiff"
+        )
+    }
+
+    func testParsesSingleClientDictionaryForArtworkFallback() throws {
+        let artwork = Data("fallback-artwork".utf8)
+        let json = """
+        {
+          "bundleIdentifier": "com.apple.WebKit.GPU",
+          "parentApplicationBundleIdentifier": "com.apple.Safari",
+          "processIdentifier": 999,
+          "title": "Fallback Track",
+          "artist": "Fallback Artist",
+          "album": "Fallback Album",
+          "playing": true,
+          "artworkMimeType": "image/tiff",
+          "artworkData": "\(artwork.base64EncodedString())"
+        }
+        """
+        let cache = ArtworkCache()
+        let clients = try NowPlayingParser.parseClientList(
+            from: Data(json.utf8),
+            artworkCache: cache
+        )
+
+        let client = try XCTUnwrap(clients.first)
+        let fingerprint = try XCTUnwrap(client.artworkFingerprint)
+        XCTAssertEqual(cache.data(for: fingerprint), artwork)
     }
 
     func testSnapshotCacheTTL() {
@@ -393,5 +449,64 @@ final class NowPlayingTests: XCTestCase {
         let result = NowPlayingPauseOthersResult(paused: ["a"], failed: ["b"])
         let data = try JSONEncoder().encode(result)
         XCTAssertEqual(try JSONDecoder().decode(NowPlayingPauseOthersResult.self, from: data), result)
+    }
+}
+
+final class NotificationArtworkTests: XCTestCase {
+
+    func testAVIFArtworkIsConvertedToNotificationSafeJPEG() throws {
+        let avif = try makeAVIFData()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beardie-artwork-test-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let output = try NotificationArtworkFile.prepareAttachmentImage(
+            data: avif,
+            sourceExtension: "avif",
+            destinationDirectory: directory
+        )
+
+        XCTAssertEqual(output.pathExtension.lowercased(), "jpg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+        XCTAssertNotNil(CGImageSourceCreateWithURL(output as CFURL, nil))
+    }
+
+    private func makeAVIFData() throws -> Data {
+        let width = 8
+        let height = 8
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw XCTSkip("Could not create a test image context")
+        }
+        context.setFillColor(CGColor(red: 0.8, green: 0.2, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = context.makeImage() else {
+            throw XCTSkip("Could not create a test image")
+        }
+
+        let data = NSMutableData()
+        guard let avifType = UTType(filenameExtension: "avif"),
+              let destination = CGImageDestinationCreateWithData(
+                  data,
+                  avifType.identifier as CFString,
+                  1,
+                  nil
+              ) else {
+            throw XCTSkip("AVIF encoding is unavailable on this system")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            throw XCTSkip("AVIF encoding failed on this system")
+        }
+        return data as Data
     }
 }

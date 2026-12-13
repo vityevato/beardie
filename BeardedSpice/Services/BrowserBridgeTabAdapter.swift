@@ -22,8 +22,9 @@ enum BrowserMetadataOrigin: String {
 /// The System First rule applies only to a playing bridge tab with a
 /// confidently matched playing MediaRemote client. System title, artist and
 /// album win per field; page values fill missing fields. System progress wins
-/// when both elapsed time and duration are usable. Artwork stays page-owned in
-/// this phase.
+/// when both elapsed time and duration are usable. System artwork wins when a
+/// local file URL is available for the matched client; page artwork is the
+/// fallback.
 struct BrowserTabMetadata: Equatable {
     let title: String?
     let artist: String?
@@ -60,6 +61,7 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         let processIdentifier: Int32?
         let tab: BrowserBridgeTab
         let systemClient: NowPlayingClient?
+        let systemArtworkURL: URL?
     }
 
     private static let stateLock = NSLock()
@@ -72,19 +74,31 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     init(
         instance: BrowserBridgeInstance,
         tab: BrowserBridgeTab,
-        systemClient: NowPlayingClient? = nil
+        systemClient: NowPlayingClient? = nil,
+        systemArtworkURL: URL? = nil
     ) {
-        self.snapshot = Self.makeSnapshot(instance: instance, tab: tab, systemClient: systemClient)
+        self.snapshot = Self.makeSnapshot(
+            instance: instance,
+            tab: tab,
+            systemClient: systemClient,
+            systemArtworkURL: systemArtworkURL
+        )
         super.init()
     }
 
     func update(
         instance: BrowserBridgeInstance,
         tab: BrowserBridgeTab,
-        systemClient: NowPlayingClient? = nil
+        systemClient: NowPlayingClient? = nil,
+        systemArtworkURL: URL? = nil
     ) {
         snapshotLock.lock()
-        snapshot = Self.makeSnapshot(instance: instance, tab: tab, systemClient: systemClient)
+        snapshot = Self.makeSnapshot(
+            instance: instance,
+            tab: tab,
+            systemClient: systemClient,
+            systemArtworkURL: systemArtworkURL
+        )
         snapshotLock.unlock()
     }
 
@@ -92,7 +106,11 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     override func title() -> String! {
         withSnapshot {
-            Self.mergedMetadata(tab: $0.tab, systemClient: $0.systemClient).title ?? ""
+            Self.mergedMetadata(
+                tab: $0.tab,
+                systemClient: $0.systemClient,
+                systemArtworkURL: $0.systemArtworkURL
+            ).title ?? ""
         }
     }
 
@@ -159,7 +177,11 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     override func trackInfo() -> BSTrack! {
         withSnapshot {
-            let metadata = Self.mergedMetadata(tab: $0.tab, systemClient: $0.systemClient)
+            let metadata = Self.mergedMetadata(
+                tab: $0.tab,
+                systemClient: $0.systemClient,
+                systemArtworkURL: $0.systemArtworkURL
+            )
             var info: [String: Any] = [
                 kBSTrackNameTrack: metadata.title ?? "",
                 kBSTrackNameArtist: metadata.artist ?? "",
@@ -437,11 +459,13 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     /// A matched system client is used only when the bridge tab is playing.
     /// Each field falls back to the page independently: a missing system
     /// artist does not discard a system title. Progress uses the system pair
-    /// only when both elapsed time and duration are usable. Artwork stays
-    /// page-owned for now.
+    /// only when both elapsed time and duration are usable. System artwork wins
+    /// when a local file URL was fetched for the matched client; page artwork
+    /// is the fallback.
     static func mergedMetadata(
         tab: BrowserBridgeTab,
-        systemClient: NowPlayingClient?
+        systemClient: NowPlayingClient?,
+        systemArtworkURL: URL? = nil
     ) -> BrowserTabMetadata {
         let client = tab.playbackState?.lowercased() == "playing" ? systemClient : nil
 
@@ -455,6 +479,20 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         let systemProgress = usableProgress(elapsed: client?.elapsedTime, duration: client?.duration)
         let pageProgress = usableProgress(elapsed: tab.position, duration: tab.duration)
         let progress = systemProgress ?? pageProgress
+
+        let systemArtwork = client == nil ? nil : systemArtworkURL
+        let artworkURLs: [String]
+        let artworkSource: BrowserMetadataOrigin
+        if let systemArtwork {
+            artworkURLs = [systemArtwork.absoluteString]
+            artworkSource = .system
+        } else if !tab.artworkURLs.isEmpty {
+            artworkURLs = tab.artworkURLs
+            artworkSource = .page
+        } else {
+            artworkURLs = []
+            artworkSource = .none
+        }
 
         let origins = [title.origin, artist.origin, album.origin].filter { $0 != .none }
         let source: BrowserMetadataOrigin
@@ -474,10 +512,10 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             album: album.value,
             position: progress?.elapsed,
             duration: progress?.duration,
-            artworkURLs: tab.artworkURLs,
+            artworkURLs: artworkURLs,
             source: source,
             progressSource: systemProgress != nil ? .system : (pageProgress != nil ? .page : .none),
-            artworkSource: tab.artworkURLs.isEmpty ? .none : .page
+            artworkSource: artworkSource
         )
     }
 
@@ -568,7 +606,8 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     private static func makeSnapshot(
         instance: BrowserBridgeInstance,
         tab: BrowserBridgeTab,
-        systemClient: NowPlayingClient?
+        systemClient: NowPlayingClient?,
+        systemArtworkURL: URL?
     ) -> Snapshot {
         let bundleIdentifier = instance.bundleIdentifier ?? instance.browser
         let displayName = instance.processIdentifier
@@ -580,7 +619,8 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             browserDisplayName: displayName,
             processIdentifier: instance.processIdentifier,
             tab: tab,
-            systemClient: systemClient
+            systemClient: systemClient,
+            systemArtworkURL: systemArtworkURL
         )
     }
 }
@@ -620,22 +660,35 @@ final class NowPlayingBrowserTabs: NSObject {
                     clients: clients,
                     now: now
                 )
+                // Artwork is fetched only for the matched playing client, never
+                // for every client in the snapshot. The coordinator caches the
+                // bytes in memory and in the app Caches directory.
+                let systemArtworkURL = systemClient.flatMap {
+                    $0.hasArtwork ? NowPlayingCoordinator.artworkFileURL(for: $0) : nil
+                }
                 let adapter: BrowserBridgeTabAdapter
                 if let existing = cache[key] {
                     adapter = existing
-                    adapter.update(instance: instance, tab: tab, systemClient: systemClient)
+                    adapter.update(
+                        instance: instance,
+                        tab: tab,
+                        systemClient: systemClient,
+                        systemArtworkURL: systemArtworkURL
+                    )
                 } else {
                     adapter = BrowserBridgeTabAdapter(
                         instance: instance,
                         tab: tab,
-                        systemClient: systemClient
+                        systemClient: systemClient,
+                        systemArtworkURL: systemArtworkURL
                     )
                 }
                 current[key] = adapter
 
                 let metadata = BrowserBridgeTabAdapter.mergedMetadata(
                     tab: tab,
-                    systemClient: systemClient
+                    systemClient: systemClient,
+                    systemArtworkURL: systemArtworkURL
                 )
                 DDLogDebug(
                     "NowPlayingBrowserTabs: \(key) metadata=\(metadata.source.rawValue) "

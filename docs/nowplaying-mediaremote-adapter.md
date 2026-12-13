@@ -1,12 +1,13 @@
 # Now Playing: MediaRemote adapter inside the XPC controller (Stage 1)
 
-- Date: 2026-11-28.
+- Date: 2026-11-28; artwork fetch update: 2026-12-13.
 - Stage: 1 of the `beardie-nowplaying-transition-plan`.
 - Scope: vendor the MediaRemote adapter, build it as a private framework, and
   expose read-only Now Playing data through the XPC controller. Commands, the
   election controller and UI changes are out of scope.
-- Result: read-only Now Playing data flows from MediaRemote to the app through
-  the XPC service. The app never links against MediaRemote.
+- Result: read-only Now Playing data, including on-demand artwork bytes, flows
+  from MediaRemote to the app through the XPC service. The app never links
+  against MediaRemote.
 
 ## Architecture
 
@@ -74,6 +75,7 @@ Added to `BeardedSpiceControllersProtocol`:
 |---|---|
 | `getNowPlayingSnapshotWithCompletion:` | JSON `NowPlayingSnapshot` or nil |
 | `getNowPlayingHealthWithCompletion:` | JSON `NowPlayingHealth`, always returned |
+| `getNowPlayingArtworkWithFingerprint:completion:` | artwork `NSData` or nil |
 | `resetNowPlayingWithCompletion:` | `BOOL` success; refreshes capabilities first |
 | `sendNowPlayingCommand:toBundle:hold:completion:` | JSON `NowPlayingCommandResult` or nil |
 | `pauseOtherNowPlayingClientsExceptBundle:completion:` | JSON `NowPlayingPauseOthersResult` |
@@ -84,9 +86,21 @@ Added to `BeardedSpiceControllersProtocol`:
 - own bundle, parent bundle, PID, display name;
 - title/artist/album, playback state, rate, duration, elapsed time;
 - supported commands with enabled flags;
-- artwork MIME type and a SHA-256 fingerprint. Stage 1 requests
-  `--no-artwork`; the parser and artwork cache support image bytes and are
-  covered by unit tests, ready for the UI stage.
+- artwork MIME type and a SHA-256 fingerprint when the adapter returns bytes.
+  The snapshot never embeds the artwork bytes.
+
+The snapshot read no longer passes `--no-artwork`. Bytes are decoded into the
+XPC service's LRU artwork cache (capacity 16) while parsing; the app fetches
+only the matched playing client's image through the artwork method. `clients`
+can omit bytes for some WebKit clients while still reporting the artwork MIME
+type; in that case the service fetches the image with
+`get --bundle-id=<effective bundle>` on demand and caches it under the requested
+key. This keeps snapshots small and fetches artwork for one client, not all
+clients.
+
+`MediaRemoteAdapterRunner` drains stdout and stderr concurrently while the Perl
+process runs. Large base64 artwork can exceed the OS pipe buffer; reading only
+after termination would deadlock the child and time out every snapshot.
 
 `get`/`clients` normalization rules:
 
@@ -99,8 +113,9 @@ Added to `BeardedSpiceControllersProtocol`:
   when no playback state is available;
 - `elapsedTimeNow` wins over `elapsedTime` when present.
 
-The XPC service caches snapshots for 1 second and artwork in a small LRU cache
-(capacity 8). Missing artwork is not an error.
+The XPC service caches snapshots for 1 second and artwork in an LRU cache
+(capacity 16). Missing artwork is not an error; the app falls back to page
+artwork and the browser bridge remains the source of playback state.
 
 ## Targeted commands (Stage 4)
 
@@ -180,10 +195,16 @@ compatibility fallbacks for macOS 13–26.
   `adapter=false` with `MediaRemoteAdapter resources are missing`; the app
   reports an invalid payload instead of crashing.
 - Unit tests: `NowPlayingTests` covers JSON parsing, Safari parent-bundle
-  normalization, metadata-less clients, artwork fingerprint/cache, snapshot
-  TTL, command lookup by reported name and invalid JSON; `CommandRouterTests`
-  covers the transport matrix and capability gating; the existing suite still
-  passes (52 tests).
+  normalization, metadata-less clients, artwork fingerprint/cache, the
+  single-client artwork fallback payload, snapshot TTL, command lookup by
+  reported name and invalid JSON; `NotificationArtworkTests` covers
+  AVIF-to-JPEG conversion; `CommandRouterTests` covers the transport matrix and
+  capability gating. The suite currently has 73 tests.
+- Artwork E2E (macOS 27.2.1): `clients` reported the Safari artwork MIME type;
+  the XPC service fetched 1,003,430 bytes of `image/tiff` artwork on demand;
+  the app cached the file and the track-info notification converted it to
+  JPEG (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
+  `UNErrorDomain` 101.
 
 Stage 4 additions:
 
@@ -197,12 +218,15 @@ Stage 4 additions:
 
 ## Known limitations
 
-- Artwork reads are disabled in the server runner (`--no-artwork`); the parser
-  and cache are ready and unit-tested, but no UI consumes artwork yet. Enabling
-  artwork also needs concurrent pipe reads in the adapter runner.
+- `clients` can report an artwork MIME type without the bytes for some WebKit
+  clients. The XPC service then runs `get --bundle-id=<effective bundle>` once
+  on demand for the matched playing client. This is still one Perl process per
+  artwork fetch, cached in memory and in the app Caches directory.
 - The current snapshot method spawns one Perl process per read; the 1-second
   cache keeps usage cheap, but a streaming adapter is a possible later
   optimization.
+- Notification artwork is flattened to a single JPEG frame; animated covers are
+  not preserved. This is intentional for `UNNotificationAttachment` support.
 - Targeted commands are limited to commands MediaRemote exposes: play, pause,
   toggle, next, previous and like. Volume and site-specific actions stay on the
   adapter protocols.

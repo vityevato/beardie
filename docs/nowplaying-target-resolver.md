@@ -2,12 +2,12 @@
 
 - Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
   phantom-player visibility update: 2026-12-12; System First metadata update:
-  2026-12-13.
+  2026-12-13; System First artwork update: 2026-12-13.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
-  legacy web strategies and extension. The System First metadata update makes
-  browser players prefer the matched macOS Now Playing metadata while keeping
-  the page metadata as fallback.
+  legacy web strategies and extension. The System First updates make browser
+  players prefer the matched macOS Now Playing metadata and artwork while
+  keeping the page metadata as fallback.
 - Scope: make tabs reported by the Stage 2 browser bridge first-class players in
   the existing player selection, and use the existing **Raise/Hide Active
   Player Window** shortcut on the selected tab, whether it is playing or
@@ -48,7 +48,7 @@ playing MediaRemote match, the adapter prefers the system metadata per field:
 | artist | system artist, else page artist | page artist |
 | album | system album, else page album | page album |
 | progress | system elapsed/duration when both are usable, else page position/duration | page position/duration |
-| artwork | page `artworkURLs.first` (system artwork is Phase 2) | page `artworkURLs.first` |
+| artwork | system artwork file URL when available, else page `artworkURLs.first` | page `artworkURLs.first` |
 | playback and selection | bridge `playbackState` | bridge `playbackState` |
 
 Matching rules:
@@ -71,10 +71,17 @@ Matching rules:
 (player selection already refreshes it), matches each playing tab and stores the
 client in the cached `BrowserBridgeTabAdapter` snapshot. `title()` and
 `trackInfo()` merge the fields; `isPlaying()`, `frontmost()`, Raise/Hide and
-command routing still use only the bridge. A debug log line per browser player
-reports `metadata=system|page|mixed` with the merged title, artist, progress
-and artwork origins, so this class of mismatch is visible without opening the
-menu.
+command routing still use only the bridge. Artwork bytes are fetched and cached
+on demand for the matched playing client (memory plus the app Caches
+directory); artwork is never embedded in every snapshot. A debug log line per
+browser player reports `metadata=system|page|mixed` and
+`artwork=system|page|none`, so this class of mismatch is visible without opening
+the menu.
+
+The system artwork file and the page artwork URL both flow through the same
+notification attachment path. The notification service decodes ImageIO-readable
+formats and re-encodes to JPEG before creating `UNNotificationAttachment`, so
+AVIF/TIFF covers are not rejected with `UNErrorDomain` 101.
 
 The Safari page fallback is documented in
 [Browser bridge protocol and extensions](nowplaying-browser-bridge.md): the
@@ -135,7 +142,7 @@ tabs, generic native players and Sonos rooms.
 `BrowserBridgeTabAdapter` is a `TabAdapter` for one `instanceId#tabId`:
 
 - `title` and `trackInfo` come from the System First merged metadata: system
-  title/artist/album and progress when a playing tab is confidently matched,
+  title/artist/album/progress/artwork when a playing tab is confidently matched,
   page values otherwise. `URL` and `key` come from the bridge tab;
 - `isPlaying` comes from `playbackState`; the system match never changes it;
 - `frontmost` is true when the browser process is active
@@ -315,12 +322,18 @@ items:
 
 ## Verification
 
-- System First metadata (2026-12-13): clean Debug build of `Beardie`;
-  `BeardieTests` 68/68 (59 baseline + 9 new). New tests cover single playing
-  tab and client matching despite a document title, system title/artist/album
-  precedence, per-field page fallback, paused tab/client page fallback,
-  ambiguous playing tabs, reverse scoring, progress precedence and merged
-  `title()`/`trackInfo()`. Existing resolver and command-routing tests pass.
+- System First metadata and artwork (2026-12-13): clean Debug build of
+  `Beardie`; `BeardieTests` 73/73 (59 baseline + 9 Phase 1 + 5 Phase 2). New
+  Phase 2 tests cover system artwork precedence, page artwork fallback, artwork
+  request identity, the single-client artwork fallback parser and AVIF-to-JPEG
+  notification conversion. Existing resolver and command-routing tests pass.
+- Safari System First artwork E2E (macOS 27.2.1): a playing Koel tab logged
+  `metadata=system ... artwork=system`; the app fetched 1,003,430 bytes of
+  `image/tiff` artwork and the track-info notification converted it to JPEG
+  (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
+  `UNErrorDomain` 101. After pause the same tab logged
+  `metadata=page ... artwork=page` and remained in the player list; resume
+  restored the system artwork state.
 - Sonos: with Local Network permission allowed, the app discovered
   `groups=2 rooms=2 tabs=1 [Зал | Кухня]`; opening Controllers repeatedly
   produced at most one SSDP probe per opening and no repeated group
@@ -392,10 +405,14 @@ items:
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
-- System First metadata requires a playing MediaRemote client for the same
-  browser. A paused tab or client, a missing client, or an ambiguous match
-  keeps page metadata. System artwork is not used in this phase; artwork stays
-  page-owned.
+- System First metadata and artwork require a playing MediaRemote client for the
+  same browser. A paused tab or client, a missing client, or an ambiguous match
+  keeps page metadata and page artwork. Artwork bytes are fetched only for the
+  matched playing client and cached locally; a missing or unreadable system
+  image falls back to the page artwork URL.
+- Notification covers are decoded with ImageIO and re-encoded to JPEG. This
+  supports AVIF/TIFF sources without `UNErrorDomain` 101, but animated artwork
+  is flattened to a single frame.
 - Bridge `next`/`previous` prefer the page's Media Session action handlers.
   When a handler is missing but the tab has an audio/video element, the content
   script seeks that element by 15 seconds. A browser-wide MediaRemote fallback

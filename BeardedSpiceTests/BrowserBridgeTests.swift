@@ -734,6 +734,91 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(info.progress, "0:30 / 3:30")
     }
 
+    func testSystemArtworkWinsForPlayingTabAndFallsBackWhenPaused() throws {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let systemArtwork = URL(string: "file:///Users/test/nowplaying-artwork/cover.avif")!
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "playing",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.apple.Safari", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            album: "Sunshower",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let playing = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        XCTAssertEqual(playing.artworkSource, .system)
+        XCTAssertEqual(playing.artworkURLs, [systemArtwork.absoluteString])
+
+        let adapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        let track = try XCTUnwrap(adapter.trackInfo())
+        XCTAssertEqual((track.image as? URL)?.absoluteString, systemArtwork.absoluteString)
+
+        let pausedTab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "paused",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let paused = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: pausedTab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        XCTAssertEqual(paused.artworkSource, .page)
+        XCTAssertEqual(paused.artworkURLs, [pageArtwork])
+    }
+
+    func testSystemArtworkFallsBackToPageWhenFileIsMissing() {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "playing",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            bundleIdentifier: "com.apple.Safari",
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: nil
+        )
+        XCTAssertEqual(metadata.artworkSource, .page)
+        XCTAssertEqual(metadata.artworkURLs, [pageArtwork])
+    }
+
     // MARK: - Fixtures
 
     private func makeClient(
@@ -744,7 +829,9 @@ final class BrowserTargetResolverTests: XCTestCase {
         parentBundleIdentifier: String? = nil,
         isPlaying: Bool = true,
         duration: Double? = nil,
-        elapsedTime: Double? = nil
+        elapsedTime: Double? = nil,
+        artworkMimeType: String? = nil,
+        artworkFingerprint: String? = nil
     ) -> NowPlayingClient {
         NowPlayingClient(
             sourceIdentifier: "\(bundleIdentifier ?? "unknown")-\(title ?? "untitled")",
@@ -761,8 +848,8 @@ final class BrowserTargetResolverTests: XCTestCase {
             elapsedTime: elapsedTime,
             timestamp: nil,
             supportedCommands: [],
-            artworkMimeType: nil,
-            artworkFingerprint: nil
+            artworkMimeType: artworkMimeType,
+            artworkFingerprint: artworkFingerprint
         )
     }
 
@@ -793,6 +880,7 @@ final class BrowserTargetResolverTests: XCTestCase {
         playbackState: String?,
         position: Double? = nil,
         duration: Double? = nil,
+        artworkURLs: [String] = [],
         updatedAt: Date
     ) -> BrowserBridgeTab {
         BrowserBridgeTab(
@@ -807,7 +895,7 @@ final class BrowserTargetResolverTests: XCTestCase {
             playbackState: playbackState,
             position: position,
             duration: duration,
-            artworkURLs: [],
+            artworkURLs: artworkURLs,
             updatedAt: updatedAt
         )
     }

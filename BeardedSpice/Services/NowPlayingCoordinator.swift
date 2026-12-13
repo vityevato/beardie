@@ -6,6 +6,7 @@
 //
 
 import CocoaLumberjackSwift
+import CryptoKit
 import Foundation
 
 /// App-side facade for the Now Playing service in the XPC controller.
@@ -25,6 +26,10 @@ final class NowPlayingCoordinator: NSObject {
     private var healthDate: Date?
     private var snapshot: NowPlayingSnapshot?
     private var snapshotDate: Date?
+
+    private static let artworkLock = NSLock()
+    private static var artworkURLs: [String: URL] = [:]
+    private static var artworkDirectory: URL?
 
     private static let healthTTL: TimeInterval = 2
     private static let snapshotTTL: TimeInterval = 2
@@ -218,6 +223,168 @@ final class NowPlayingCoordinator: NSObject {
         }
         return matches.max { left, right in
             score(left) < score(right)
+        }
+    }
+
+    /// Returns a local file URL with the artwork bytes for one client.
+    ///
+    /// The snapshot usually carries an artwork fingerprint (and sometimes the
+    /// bytes); clients that only report a MIME type use a stable request key
+    /// and the XPC service fetches the image on demand. The app caches the
+    /// result in memory and in the Caches directory. Callers must use this only
+    /// for the selected/playing client, not for every client in a snapshot.
+    static func artworkFileURL(
+        for client: NowPlayingClient,
+        timeout: TimeInterval = 8
+    ) -> URL? {
+        guard isEnabled,
+              let fingerprint = client.artworkRequestIdentifier,
+              !fingerprint.isEmpty
+        else {
+            return nil
+        }
+        guard !Thread.isMainThread else {
+            DDLogError("NowPlaying artwork fetch requested on the main thread")
+            return nil
+        }
+
+        artworkLock.lock()
+        let cachedURL = artworkURLs[fingerprint]
+        artworkLock.unlock()
+        if let cachedURL, FileManager.default.fileExists(atPath: cachedURL.path) {
+            return cachedURL
+        }
+
+        if let existing = existingArtworkFile(fingerprint: fingerprint, mimeType: client.artworkMimeType) {
+            storeArtworkURL(existing, fingerprint: fingerprint)
+            return existing
+        }
+
+        guard let xpcClient = currentClient() else {
+            return nil
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var data: Data?
+        xpcClient.fetchArtwork(fingerprint: fingerprint) { result in
+            if case .success(let artwork) = result {
+                data = artwork
+            }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + timeout) == .success,
+              let data,
+              !data.isEmpty,
+              let url = writeArtwork(
+                data,
+                fingerprint: fingerprint,
+                mimeType: client.artworkMimeType
+              )
+        else {
+            DDLogDebug(
+                "NowPlaying artwork: fingerprint=\(fingerprint.prefix(12)) unavailable"
+            )
+            return nil
+        }
+
+        storeArtworkURL(url, fingerprint: fingerprint)
+        DDLogDebug(
+            "NowPlaying artwork: fingerprint=\(fingerprint.prefix(12)) "
+                + "mime=\(client.artworkMimeType ?? "unknown") bytes=\(data.count) source=system"
+        )
+        return url
+    }
+
+    private static func storeArtworkURL(_ url: URL, fingerprint: String) {
+        artworkLock.lock()
+        artworkURLs[fingerprint] = url
+        artworkLock.unlock()
+    }
+
+    private static func existingArtworkFile(fingerprint: String, mimeType: String?) -> URL? {
+        guard let directory = artworkCacheDirectory() else {
+            return nil
+        }
+        let url = directory
+            .appendingPathComponent(artworkFileName(for: fingerprint))
+            .appendingPathExtension(artworkExtension(for: mimeType))
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private static func writeArtwork(
+        _ data: Data,
+        fingerprint: String,
+        mimeType: String?
+    ) -> URL? {
+        guard let directory = artworkCacheDirectory() else {
+            return nil
+        }
+        let url = directory
+            .appendingPathComponent(artworkFileName(for: fingerprint))
+            .appendingPathExtension(artworkExtension(for: mimeType))
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            DDLogError("NowPlaying artwork write failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// The artwork request identifier can be a synthetic key containing bundle
+    /// and MIME separators. Hash it before using it as a file name so it can
+    /// never create nested directories or collide with another key.
+    private static func artworkFileName(for fingerprint: String) -> String {
+        let digest = SHA256.hash(data: Data(fingerprint.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func artworkCacheDirectory() -> URL? {
+        if let artworkDirectory {
+            return artworkDirectory
+        }
+        do {
+            let base = try FileManager.default.url(
+                for: .cachesDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let directory = base
+                .appendingPathComponent(BS_BUNDLE_ID)
+                .appendingPathComponent("nowplaying-artwork", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            artworkDirectory = directory
+            return directory
+        } catch {
+            DDLogError("NowPlaying artwork cache unavailable: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private static func artworkExtension(for mimeType: String?) -> String {
+        switch mimeType?.lowercased() {
+        case "image/jpeg", "image/jpg":
+            return "jpg"
+        case "image/png":
+            return "png"
+        case "image/avif":
+            return "avif"
+        case "image/gif":
+            return "gif"
+        case "image/webp":
+            return "webp"
+        case "image/heic", "image/heif":
+            return "heic"
+        case "image/tiff":
+            return "tiff"
+        case "image/bmp":
+            return "bmp"
+        default:
+            return "img"
         }
     }
 

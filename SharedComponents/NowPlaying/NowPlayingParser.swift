@@ -41,6 +41,26 @@ enum NowPlayingParser {
         return payload.compactMap { parseClient($0, artworkCache: artworkCache) }
     }
 
+    /// Parses either a client list or a single client dictionary. The
+    /// MediaRemote adapter's `get --bundle-id` returns one dictionary for a
+    /// single match and a list for several matches.
+    static func parseClientList(from data: Data, artworkCache: ArtworkCache? = nil) throws -> [NowPlayingClient] {
+        let json: Any
+        do {
+            json = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            throw NowPlayingParserError.invalidJSON
+        }
+
+        if let payload = json as? [[String: Any]] {
+            return payload.compactMap { parseClient($0, artworkCache: artworkCache) }
+        }
+        if let payload = json as? [String: Any] {
+            return [parseClient(payload, artworkCache: artworkCache)].compactMap { $0 }
+        }
+        throw NowPlayingParserError.unexpectedPayload
+    }
+
     private static func parseClient(_ payload: [String: Any], artworkCache: ArtworkCache?) -> NowPlayingClient? {
         let bundleIdentifier = normalizedString(payload["bundleIdentifier"])
         let parentBundleIdentifier = normalizedString(payload["parentApplicationBundleIdentifier"])

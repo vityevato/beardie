@@ -2,7 +2,8 @@
 
 - Date: 2026-11-28.
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
-  2026-12-10; System First metadata update: 2026-12-13.
+  2026-12-10; System First metadata update: 2026-12-13; System First artwork
+  update: 2026-12-13.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
   extensions.
@@ -214,6 +215,25 @@ The app-side System First merge is described in
 Page metadata remains the fallback when the tab is paused or the system match is
 absent or ambiguous.
 
+## Artwork precedence and notification covers
+
+For a playing browser tab with a matched MediaRemote client, the app fetches the
+system artwork file on demand from the XPC service and prefers it in
+`BrowserBridgeTabAdapter.trackInfo()`. Page `artworkURLs.first` is the fallback.
+The snapshot carries only artwork fingerprints/MIME types; the app caches the
+fetched bytes in its Caches directory and in memory, and only requests artwork
+for the matched playing client. A debug line reports
+`artwork=system|page|none` next to the metadata source.
+
+Both system artwork (for example `image/tiff`) and page artwork (for example
+AVIF) are decoded with ImageIO and re-encoded to JPEG before the notification
+attachment is created. This removes the former
+`UNErrorDomain Code=101 "Unrecognized attachment file type"` failure for Koel's
+AVIF cover. Animated artwork is flattened to one frame.
+
+The browser bridge state itself remains page-owned; artwork from the system
+client is merged in the app, not sent back to the extension.
+
 ## Chrome MV3 extension
 
 Source: `BrowserExtensions/nowplaying/`.
@@ -353,14 +373,17 @@ for each dev session.
   `BS-Extension` target were removed. `BeardieTests`: 54 tests pass, including
   command-router skip fallbacks, `isActive`/`configure` encoding and diagnostic
   parsing.
-- System First metadata (2026-12-13): clean Debug build of `Beardie`;
-  `BeardieTests` 68/68 (59 baseline + 9 new). The MAIN-world metadata publisher
-  and isolated-world listener pass `node --check`. Chrome E2E was not run
-  because no Chromium build is installed in this environment. Safari E2E is
-  pending the user enabling **Allow Unsigned Extensions** for the Safari
-  session and the extension in Safari Settings. The Safari page fallback must be
-  checked with a page whose Media Session metadata differs from
-  `document.title` (the Koel case).
+- System First metadata and artwork (2026-12-13): clean Debug build of
+  `Beardie`; `BeardieTests` 73/73 (59 baseline + 9 Phase 1 + 5 Phase 2). The
+  MAIN-world metadata publisher and isolated-world listener pass `node --check`.
+  Chrome E2E was not run because no Chromium build is installed in this
+  environment. Safari E2E with the Koel page verified
+  `metadata=system ... artwork=system`, fetched 1,003,430 bytes of
+  `image/tiff` system artwork on demand and converted it to JPEG for the
+  notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
+  `UNErrorDomain` 101. After pause the same tab reported
+  `metadata=page ... artwork=page` and remained in the player list; resume
+  restored the system state.
 
 ## Known limitations
 
@@ -387,8 +410,10 @@ for each dev session.
   every 1.5 seconds as a fallback for pages that lock or replace the property.
   It posts only when the metadata signature changes; content scripts themselves
   remain event-driven.
-- Artwork URLs are published, but artwork bytes are not downloaded yet.
-  Browser artwork remains page-owned; system artwork is Phase 2.
+- Artwork URLs are published and system artwork is preferred for playing
+  browser tabs. The app fetches system artwork on demand and normalizes
+  AVIF/TIFF to JPEG for notifications; animated covers are flattened to one
+  frame.
 - `BrowserTargetResolver` remains a matcher and does not select the current
   player. It is used for System First metadata enrichment and remains available
   for Stage 4 command routing. Same-track ambiguity fails closed when the

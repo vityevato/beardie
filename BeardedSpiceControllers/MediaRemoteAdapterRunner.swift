@@ -42,6 +42,26 @@ protocol MediaRemoteAdapterRunning {
     func cancelCurrent()
 }
 
+/// Thread-safe accumulator for a process pipe. The pipe is drained while the
+/// process runs, so large artwork payloads cannot fill the OS pipe buffer and
+/// block the child before it exits.
+private final class PipeReadBuffer {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func store(_ value: Data) {
+        lock.lock()
+        data = value
+        lock.unlock()
+    }
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+}
+
 /// Runs the vendored MediaRemote adapter through `/usr/bin/perl`.
 ///
 /// The helper framework is loaded only by the Perl process; Beardie and the
@@ -106,29 +126,57 @@ final class MediaRemoteAdapterRunner: MediaRemoteAdapterRunning {
 
             let outputPipe = Pipe()
             let errorPipe = Pipe()
+            let outputBuffer = PipeReadBuffer()
+            let errorBuffer = PipeReadBuffer()
+            let readGroup = DispatchGroup()
             process.standardOutput = outputPipe
             process.standardError = errorPipe
 
             let finished = DispatchSemaphore(value: 0)
-            var output = Data()
-            var errorMessage = ""
             var terminationStatus: Int32 = -1
+            var errorMessage = ""
+
+            func startPipeReaders() {
+                readGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+                    outputBuffer.store(data)
+                    readGroup.leave()
+                }
+
+                readGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                    errorBuffer.store(data)
+                    readGroup.leave()
+                }
+            }
 
             process.terminationHandler = { process in
-                output = outputPipe.fileHandleForReading.readDataToEndOfFile()
-                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                errorMessage = String(data: errorData, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                // Both pipes are drained concurrently. Waiting here only
+                // collects the remaining bytes after the child closed them.
+                readGroup.wait()
                 terminationStatus = process.terminationStatus
+                errorMessage = String(data: errorBuffer.value, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 finished.signal()
             }
 
+            startPipeReaders()
             do {
                 try process.run()
             } catch {
+                // Release the parent write ends so the readers reach EOF.
+                outputPipe.fileHandleForWriting.closeFile()
+                errorPipe.fileHandleForWriting.closeFile()
                 completion(.failure(MediaRemoteAdapterError.launchFailed(error.localizedDescription)))
                 return
             }
+
+            // The child owns its copies of the write ends now. Closing the
+            // parent copies lets the readers see EOF when the child exits.
+            outputPipe.fileHandleForWriting.closeFile()
+            errorPipe.fileHandleForWriting.closeFile()
 
             self.stateLock.lock()
             self.currentProcess = process
@@ -164,7 +212,7 @@ final class MediaRemoteAdapterRunner: MediaRemoteAdapterRunning {
             }
 
             if terminationStatus == 0 {
-                completion(.success(output))
+                completion(.success(outputBuffer.value))
             } else {
                 completion(.failure(MediaRemoteAdapterError.failed(
                     status: terminationStatus,
