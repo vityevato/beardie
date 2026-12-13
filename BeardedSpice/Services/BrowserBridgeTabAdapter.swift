@@ -9,6 +9,34 @@ import AppKit
 import CocoaLumberjackSwift
 import Foundation
 
+/// Where a merged browser metadata field came from.
+enum BrowserMetadataOrigin: String {
+    case system
+    case page
+    case mixed
+    case none
+}
+
+/// Metadata for one browser player after applying System First precedence.
+///
+/// The System First rule applies only to a playing bridge tab with a
+/// confidently matched playing MediaRemote client. System title, artist and
+/// album win per field; page values fill missing fields. System progress wins
+/// when both elapsed time and duration are usable. Artwork stays page-owned in
+/// this phase.
+struct BrowserTabMetadata: Equatable {
+    let title: String?
+    let artist: String?
+    let album: String?
+    let position: Double?
+    let duration: Double?
+    let artworkURLs: [String]
+    /// Origin of the merged title/artist/album fields.
+    let source: BrowserMetadataOrigin
+    let progressSource: BrowserMetadataOrigin
+    let artworkSource: BrowserMetadataOrigin
+}
+
 /// A bridge tab exposed as a regular `TabAdapter`, so the existing player
 /// selection (`autoSelectTabWithForceFocused:` / `BSActiveTab`) can choose it
 /// exactly like a native app, Sonos room or legacy web tab.
@@ -31,6 +59,7 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         let browserDisplayName: String
         let processIdentifier: Int32?
         let tab: BrowserBridgeTab
+        let systemClient: NowPlayingClient?
     }
 
     private static let stateLock = NSLock()
@@ -40,21 +69,31 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     private let snapshotLock = NSLock()
     private var snapshot: Snapshot
 
-    init(instance: BrowserBridgeInstance, tab: BrowserBridgeTab) {
-        self.snapshot = Self.makeSnapshot(instance: instance, tab: tab)
+    init(
+        instance: BrowserBridgeInstance,
+        tab: BrowserBridgeTab,
+        systemClient: NowPlayingClient? = nil
+    ) {
+        self.snapshot = Self.makeSnapshot(instance: instance, tab: tab, systemClient: systemClient)
         super.init()
     }
 
-    func update(instance: BrowserBridgeInstance, tab: BrowserBridgeTab) {
+    func update(
+        instance: BrowserBridgeInstance,
+        tab: BrowserBridgeTab,
+        systemClient: NowPlayingClient? = nil
+    ) {
         snapshotLock.lock()
-        snapshot = Self.makeSnapshot(instance: instance, tab: tab)
+        snapshot = Self.makeSnapshot(instance: instance, tab: tab, systemClient: systemClient)
         snapshotLock.unlock()
     }
 
     // MARK: - TabAdapter overrides
 
     override func title() -> String! {
-        withSnapshot { $0.tab.mediaTitle ?? $0.tab.title ?? "" }
+        withSnapshot {
+            Self.mergedMetadata(tab: $0.tab, systemClient: $0.systemClient).title ?? ""
+        }
     }
 
     override func url() -> String! {
@@ -120,18 +159,18 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     override func trackInfo() -> BSTrack! {
         withSnapshot {
+            let metadata = Self.mergedMetadata(tab: $0.tab, systemClient: $0.systemClient)
             var info: [String: Any] = [
-                kBSTrackNameTrack: $0.tab.mediaTitle ?? $0.tab.title ?? "",
-                kBSTrackNameArtist: $0.tab.artist ?? "",
-                kBSTrackNameAlbum: $0.tab.album ?? ""
+                kBSTrackNameTrack: metadata.title ?? "",
+                kBSTrackNameArtist: metadata.artist ?? "",
+                kBSTrackNameAlbum: metadata.album ?? ""
             ]
-            if let position = $0.tab.position,
-               let duration = $0.tab.duration,
-               duration > 0 {
+            if let position = metadata.position,
+               let duration = metadata.duration {
                 info[kBSTrackNameProgress] =
                     "\(Self.formatTime(position)) / \(Self.formatTime(duration))"
             }
-            if let artwork = $0.tab.artworkURLs.first {
+            if let artwork = metadata.artworkURLs.first {
                 info[kBSTrackNameImage] = artwork
             }
             return BSTrack(info: info)
@@ -391,6 +430,92 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
+    // MARK: - System first metadata
+
+    /// Applies the System First precedence to one bridge tab.
+    ///
+    /// A matched system client is used only when the bridge tab is playing.
+    /// Each field falls back to the page independently: a missing system
+    /// artist does not discard a system title. Progress uses the system pair
+    /// only when both elapsed time and duration are usable. Artwork stays
+    /// page-owned for now.
+    static func mergedMetadata(
+        tab: BrowserBridgeTab,
+        systemClient: NowPlayingClient?
+    ) -> BrowserTabMetadata {
+        let client = tab.playbackState?.lowercased() == "playing" ? systemClient : nil
+
+        let title = mergedField(
+            system: client?.title,
+            page: trimmedText(tab.mediaTitle) ?? tab.title
+        )
+        let artist = mergedField(system: client?.artist, page: tab.artist)
+        let album = mergedField(system: client?.album, page: tab.album)
+
+        let systemProgress = usableProgress(elapsed: client?.elapsedTime, duration: client?.duration)
+        let pageProgress = usableProgress(elapsed: tab.position, duration: tab.duration)
+        let progress = systemProgress ?? pageProgress
+
+        let origins = [title.origin, artist.origin, album.origin].filter { $0 != .none }
+        let source: BrowserMetadataOrigin
+        if origins.isEmpty {
+            source = .none
+        } else if origins.allSatisfy({ $0 == .system }) {
+            source = .system
+        } else if origins.allSatisfy({ $0 == .page }) {
+            source = .page
+        } else {
+            source = .mixed
+        }
+
+        return BrowserTabMetadata(
+            title: title.value,
+            artist: artist.value,
+            album: album.value,
+            position: progress?.elapsed,
+            duration: progress?.duration,
+            artworkURLs: tab.artworkURLs,
+            source: source,
+            progressSource: systemProgress != nil ? .system : (pageProgress != nil ? .page : .none),
+            artworkSource: tab.artworkURLs.isEmpty ? .none : .page
+        )
+    }
+
+    private static func mergedField(
+        system: String?,
+        page: String?
+    ) -> (value: String?, origin: BrowserMetadataOrigin) {
+        if let system = trimmedText(system) {
+            return (system, .system)
+        }
+        if let page = trimmedText(page) {
+            return (page, .page)
+        }
+        return (nil, .none)
+    }
+
+    private static func trimmedText(_ value: String?) -> String? {
+        guard let value else {
+            return nil
+        }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func usableProgress(
+        elapsed: Double?,
+        duration: Double?
+    ) -> (elapsed: Double, duration: Double)? {
+        guard let elapsed, let duration,
+              duration > 0,
+              elapsed >= 0,
+              elapsed <= duration + 1
+        else {
+            return nil
+        }
+        return (elapsed, duration)
+    }
+
     @objc var browserDisplayName: String {
         withSnapshot { $0.browserDisplayName }
     }
@@ -440,7 +565,11 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         return body(current)
     }
 
-    private static func makeSnapshot(instance: BrowserBridgeInstance, tab: BrowserBridgeTab) -> Snapshot {
+    private static func makeSnapshot(
+        instance: BrowserBridgeInstance,
+        tab: BrowserBridgeTab,
+        systemClient: NowPlayingClient?
+    ) -> Snapshot {
         let bundleIdentifier = instance.bundleIdentifier ?? instance.browser
         let displayName = instance.processIdentifier
             .flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
@@ -450,7 +579,8 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             browserBundleIdentifier: bundleIdentifier,
             browserDisplayName: displayName,
             processIdentifier: instance.processIdentifier,
-            tab: tab
+            tab: tab,
+            systemClient: systemClient
         )
     }
 }
@@ -468,20 +598,53 @@ final class NowPlayingBrowserTabs: NSObject {
     @objc static func tabs() -> [BrowserBridgeTabAdapter] {
         let instances = BrowserBridgeService.shared.activeInstances
         let now = Date()
+        // Selection already refreshes the MediaRemote snapshot; this read uses
+        // the same short TTL cache. System client metadata is an enrichment
+        // only: a missing snapshot must not change bridge playback/selection.
+        let clients: [NowPlayingClient]
+        if NowPlayingCoordinator.isEnabled,
+           let snapshot = NowPlayingCoordinator.snapshotSync() {
+            clients = snapshot.clients
+        } else {
+            clients = []
+        }
         var current: [String: BrowserBridgeTabAdapter] = [:]
 
         cacheLock.lock()
         for instance in instances where now.timeIntervalSince(instance.lastUpdatedAt) <= maximumInstanceAge {
             for tab in instance.tabs where tab.mediaTitle != nil {
                 let key = "\(instance.instanceId)#\(tab.tabId)"
+                let systemClient = BrowserTargetResolver.resolveClient(
+                    instance: instance,
+                    tab: tab,
+                    clients: clients,
+                    now: now
+                )
                 let adapter: BrowserBridgeTabAdapter
                 if let existing = cache[key] {
                     adapter = existing
-                    adapter.update(instance: instance, tab: tab)
+                    adapter.update(instance: instance, tab: tab, systemClient: systemClient)
                 } else {
-                    adapter = BrowserBridgeTabAdapter(instance: instance, tab: tab)
+                    adapter = BrowserBridgeTabAdapter(
+                        instance: instance,
+                        tab: tab,
+                        systemClient: systemClient
+                    )
                 }
                 current[key] = adapter
+
+                let metadata = BrowserBridgeTabAdapter.mergedMetadata(
+                    tab: tab,
+                    systemClient: systemClient
+                )
+                DDLogDebug(
+                    "NowPlayingBrowserTabs: \(key) metadata=\(metadata.source.rawValue) "
+                        + "title=\(metadata.title ?? "none") "
+                        + "artist=\(metadata.artist ?? "none") "
+                        + "progress=\(metadata.progressSource.rawValue) "
+                        + "artwork=\(metadata.artworkSource.rawValue) "
+                        + "system=\(systemClient?.title ?? "none")"
+                )
             }
         }
         cache = current

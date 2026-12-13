@@ -2,7 +2,7 @@
 
 - Date: 2026-11-28.
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
-  2026-12-10.
+  2026-12-10; System First metadata update: 2026-12-13.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
   extensions.
@@ -20,7 +20,8 @@
 
 ```text
 Google Chrome / Chromium (MV3 extension)
-  content script: Media Session + DOM media state
+  MAIN-world script: Media Session action handlers + metadata publisher
+  content script: DOM media state, prefers MAIN-world Media Session metadata
   service worker: native messaging discovery + WebSocket client
       │ chrome.runtime.sendNativeMessage("bridge")
 beardie-nm-connector
@@ -34,6 +35,7 @@ Beardie.app
   app group defaults
 
 Safari Web Extension
+  MAIN-world script registered by the background: same metadata publisher
   event page: same shared JavaScript core
       │ browser.runtime.sendNativeMessage("com.calm-apps.mac.beardie")
   NowPlayingSafari.appex (SFSafariWebExtensionHandler)
@@ -133,7 +135,10 @@ Server to client:
   `next`/`previous` go through a MAIN-world Media Session shim
   (`shared/mediasession-main.js`) that wraps the page's
   `navigator.mediaSession.setActionHandler`; the isolated content script and the
-  shim exchange DOM CustomEvents. If the page has no handler but has an
+  shim exchange DOM CustomEvents. The same shim publishes Media Session
+  metadata to the isolated world through `window.postMessage` (see
+  [Page metadata and the Safari MAIN-world bridge](#page-metadata-and-the-safari-main-world-bridge)).
+  If the page has no handler but has an
   audio/video element, the content script seeks that element by 15 seconds. A
   browser-wide MediaRemote fallback is skipped when the browser has more than
   one media tab.
@@ -150,8 +155,8 @@ go through the Media Session shim (`toggle` maps to `play`/`pause` based on
 State is event-driven. A content script publishes `mediaState` once when it
 loads, then on media and visibility events (`play`, `pause`, `ended`,
 `loadedmetadata`, `durationchange`, `seeked`, `ratechange`, `volumechange`);
-there is no periodic page polling. The background also publishes on tab and
-window changes and on an explicit `getState`. The app refreshes the bridge
+there is no periodic page-state polling. The background also publishes on tab
+and window changes and on an explicit `getState`. The app refreshes the bridge
 before every player selection and when the status menu opens, so a
 Media Session-only player that does not emit DOM events is still discovered at
 the moment the user acts, not on a timer.
@@ -163,6 +168,51 @@ only then publishes `state`. Content scripts stay event-driven and are never
 polled on a timer. When a content-script message arrives while the WebSocket is
 closed, the background calls `connect()` instead of waiting for the next
 reconnect timer.
+
+## Page metadata and the Safari MAIN-world bridge
+
+The content script is the page metadata source, but it runs in an isolated
+world. Safari's isolated world cannot read `navigator.mediaSession.metadata`, so
+`shared/mediasession-main.js` reads it in the page world and posts it to the
+same window with `window.postMessage`:
+
+```js
+{
+  source: "beardie-nowplaying",
+  type: "mediaSessionMetadata",
+  metadata: { title, artist, album, artworkURLs }
+}
+```
+
+The content script prefers this message, then direct
+`navigator.mediaSession.metadata`, then `document.title`. Each field falls back
+independently, so a missing system artist does not discard a page title.
+
+Update mechanics:
+
+- the MAIN-world script wraps the `metadata` setter when the `MediaSession`
+  object exposes one and posts after each assignment;
+- a 1.5-second poll posts only when the metadata signature changes, covering
+  pages that lock, replace or mutate metadata outside the setter;
+- the content script asks for a snapshot on load through the
+  `beardie-nowplaying-metadata-request` DOM event, so metadata set before the
+  content script started is not lost;
+- messages whose `event.source` is another window are ignored;
+- a metadata change schedules the normal `mediaState` publish, so the bridge
+  state refreshes without waiting for a media element event.
+
+Chrome declares the MAIN-world script in `chrome/manifest.json`. Safari
+registers the same file from the background with
+`browser.scripting.registerContentScripts`, because the manifest V2 Safari
+extension cannot declare `world: "MAIN"`. When registration is unavailable, the
+content script still uses its direct Media Session view and `document.title`.
+No page without a media element or Media Session metadata is exposed, so the
+`document.title` fallback alone does not create a player for every tab.
+
+The app-side System First merge is described in
+[Now Playing target resolver and player sources](nowplaying-target-resolver.md#system-first-browser-metadata).
+Page metadata remains the fallback when the tab is paused or the system match is
+absent or ambiguous.
 
 ## Chrome MV3 extension
 
@@ -303,6 +353,14 @@ for each dev session.
   `BS-Extension` target were removed. `BeardieTests`: 54 tests pass, including
   command-router skip fallbacks, `isActive`/`configure` encoding and diagnostic
   parsing.
+- System First metadata (2026-12-13): clean Debug build of `Beardie`;
+  `BeardieTests` 68/68 (59 baseline + 9 new). The MAIN-world metadata publisher
+  and isolated-world listener pass `node --check`. Chrome E2E was not run
+  because no Chromium build is installed in this environment. Safari E2E is
+  pending the user enabling **Allow Unsigned Extensions** for the Safari
+  session and the extension in Safari Settings. The Safari page fallback must be
+  checked with a page whose Media Session metadata differs from
+  `document.title` (the Koel case).
 
 ## Known limitations
 
@@ -323,10 +381,17 @@ for each dev session.
   `shared/mediasession-main.js` through `browser.scripting`; Safari E2E
   verified `nexttrack` / `previoustrack` through that registration. If
   registration is unavailable, next/previous fall back to a targeted
-  MediaRemote command to the browser.
+  MediaRemote command to the browser and page metadata uses the direct Media
+  Session view and `document.title`.
+- The MAIN-world metadata publisher polls `navigator.mediaSession.metadata`
+  every 1.5 seconds as a fallback for pages that lock or replace the property.
+  It posts only when the metadata signature changes; content scripts themselves
+  remain event-driven.
 - Artwork URLs are published, but artwork bytes are not downloaded yet.
-- `BrowserTargetResolver` remains a matcher for Stage 4 command routing and does
-  not select the current player. Same-track ambiguity fails closed when the
+  Browser artwork remains page-owned; system artwork is Phase 2.
+- `BrowserTargetResolver` remains a matcher and does not select the current
+  player. It is used for System First metadata enrichment and remains available
+  for Stage 4 command routing. Same-track ambiguity fails closed when the
   resolver is used; command routing follows the existing menu/frontmost
   selection.
 - The legacy web-strategy bridge and extensions were removed in Stage 6.

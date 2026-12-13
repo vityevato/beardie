@@ -1,10 +1,17 @@
 // MAIN-world shim: lets the isolated content script invoke the page's Media
 // Session action handlers (for example nexttrack/previoustrack), which the
-// isolated world cannot reach directly.
+// isolated world cannot reach directly, and publishes the page's Media Session
+// metadata to the isolated world.
 //
 // The content script sends a DOM event with a request id; this shim calls the
 // handler the page registered with navigator.mediaSession.setActionHandler and
 // settles the request with a second DOM event.
+//
+// Safari content scripts run in an isolated world and cannot read
+// navigator.mediaSession.metadata. The shim therefore reads the metadata in the
+// page world and posts it to the same window. The content script listens for
+// the message, asks for a snapshot on load, and uses the result before its own
+// (possibly empty) Media Session view and document.title.
 
 (function () {
   if (window.__beardieNowPlayingMainShim) {
@@ -14,7 +21,15 @@
 
   const REQUEST_EVENT = "beardie-nowplaying-command";
   const RESULT_EVENT = "beardie-nowplaying-command-result";
+  const METADATA_REQUEST_EVENT = "beardie-nowplaying-metadata-request";
+  const METADATA_SOURCE = "beardie-nowplaying";
+  const METADATA_TYPE = "mediaSessionMetadata";
+  const METADATA_POLL_INTERVAL = 1500;
+  const postWindowMessage = typeof window.postMessage === "function"
+    ? window.postMessage.bind(window)
+    : null;
   const handlers = Object.create(null);
+  let lastMetadataSignature = null;
 
   function remember(action, handler) {
     if (typeof handler === "function") {
@@ -41,6 +56,137 @@
     // A locked-down mediaSession object is not fatal: the shim simply has no
     // handlers and the content script reports that the command is unsupported.
   }
+
+  function readMetadata() {
+    let data = null;
+    try {
+      const session = navigator.mediaSession;
+      data = session && session.metadata;
+    } catch (_) {
+      data = null;
+    }
+    if (!data) {
+      return { title: null, artist: null, album: null, artworkURLs: [] };
+    }
+
+    function cleanText(value) {
+      if (typeof value !== "string") {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed ? trimmed : null;
+    }
+
+    const artworkURLs = [];
+    try {
+      (data.artwork || []).forEach(function (item) {
+        if (item && item.src) {
+          artworkURLs.push(String(item.src));
+        }
+      });
+    } catch (_) {
+      // A partially implemented MediaMetadata must not break state reporting.
+    }
+
+    return {
+      title: cleanText(data.title),
+      artist: cleanText(data.artist),
+      album: cleanText(data.album),
+      artworkURLs: artworkURLs
+    };
+  }
+
+  function metadataSignature(metadata) {
+    return JSON.stringify([
+      metadata.title,
+      metadata.artist,
+      metadata.album,
+      metadata.artworkURLs
+    ]);
+  }
+
+  function publishMetadata(force) {
+    const metadata = readMetadata();
+    const signature = metadataSignature(metadata);
+    if (!force && signature === lastMetadataSignature) {
+      return;
+    }
+    lastMetadataSignature = signature;
+    if (!postWindowMessage) {
+      return;
+    }
+    try {
+      postWindowMessage(
+        {
+          source: METADATA_SOURCE,
+          type: METADATA_TYPE,
+          metadata: metadata
+        },
+        "*"
+      );
+    } catch (_) {
+      // The page may be unloading; the next metadata change or poll retries.
+    }
+  }
+
+  // Wrap the metadata setter when the MediaSession object allows it. This
+  // gives the isolated world an update as soon as the page assigns a new
+  // MediaMetadata object.
+  function hookMetadataSetter() {
+    try {
+      const session = navigator.mediaSession;
+      if (!session) {
+        return false;
+      }
+
+      let owner = Object.getPrototypeOf(session);
+      let descriptor = null;
+      while (owner && !descriptor) {
+        descriptor = Object.getOwnPropertyDescriptor(owner, "metadata");
+        owner = Object.getPrototypeOf(owner);
+      }
+      if (!descriptor || typeof descriptor.set !== "function") {
+        return false;
+      }
+
+      Object.defineProperty(session, "metadata", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          try {
+            return descriptor.get ? descriptor.get.call(session) : null;
+          } catch (_) {
+            return null;
+          }
+        },
+        set: function (value) {
+          try {
+            descriptor.set.call(session, value);
+          } finally {
+            publishMetadata(true);
+          }
+        }
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  hookMetadataSetter();
+
+  // A page can replace or mutate metadata without going through the setter
+  // (for example when the property was locked before this shim loaded). Poll
+  // at a low rate and post only when the signature changed.
+  setInterval(function () {
+    publishMetadata(false);
+  }, METADATA_POLL_INTERVAL);
+
+  document.addEventListener(METADATA_REQUEST_EVENT, function () {
+    publishMetadata(true);
+  });
+
+  publishMetadata(true);
 
   function reply(detail) {
     try {

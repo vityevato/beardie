@@ -97,8 +97,8 @@ it is loaded only by the XPC-side adapter runner.
 | [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | Routes a command to the bridge, a targeted MediaRemote transaction, or the adapter fallback path | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting` | `BSActiveTab`, bridge/native adapters |
 | [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
 | [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
-| `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` | `BrowserBridgeService`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
-| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness | Shared Now Playing and bridge models | Unit tests; currently not wired into the live routing path |
+| `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` and merges the matched MediaRemote metadata (System First) | `BrowserBridgeService`, `NowPlayingCoordinator`, `BrowserTargetResolver`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
+| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, unit tests; not wired into live command routing |
 | [`NowPlayingCoordinator`](../BeardedSpice/Services/NowPlayingCoordinator.swift) | App-side XPC facade and cache for health, snapshots and synchronous command helpers | `NowPlayingXPCClient`, shared Now Playing models | `CommandRouter`, `AppDelegate`, `NowPlayingNativeTabs` |
 | [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot; filters browsers, Sonos, system agents and helpers | `NowPlayingCoordinator`, `CommandRouter` | `AppDelegate.playerTabs` |
 | [`NowPlayingNativeTabAdapter`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Generic native player backed by a targeted MediaRemote client | `TabAdapter`, `CommandRouter`, `runningSBApplication` | `NowPlayingNativeTabs` |
@@ -260,6 +260,7 @@ the player selection reads the resulting sources.
 |---|---|---|
 | Player selection or frontmost rules | `AppDelegate.m`, `NowPlayingCoordinator.swift` | `docs/nowplaying-target-resolver.md`, selection tests |
 | Command routing or capabilities | `CommandRouter.swift`, `BSActiveTab.m` | `docs/nowplaying-target-resolver.md`, `CommandRouterTests` |
+| Browser player metadata or system matching | `BrowserBridgeTabAdapter.swift`, `BrowserTargetResolver.swift`, `NowPlayingBrowserTabs` | `docs/nowplaying-target-resolver.md`, `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests` |
 | Browser bridge protocol/state | `SharedComponents/BrowserBridge/`, `BrowserBridgeService.swift`, `BrowserExtensions/nowplaying/` | `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests` |
 | XPC API or MediaRemote behavior | `SharedComponents/*Protocol.h`, `BeardedSpiceControllers/`, `NowPlayingXPCClient.swift`, `NowPlayingCoordinator.swift` | `docs/nowplaying-mediaremote-adapter.md`, `docs/nowplaying-controller-xpc.md`, `NowPlayingTests` |
 | Election/health/recovery | `ElectionController.swift`, `NowPlayingService.swift` | `docs/nowplaying-election-watchdog.md`, `NowPlayingTests` |
@@ -289,8 +290,10 @@ developer-facing version with update triggers.
 
 ## Known gaps
 
-- `BrowserTargetResolver` has unit tests but is not wired into the live
-  `CommandRouter` path yet. Do not describe it as the active selector.
+- `BrowserTargetResolver` has unit tests and is used by
+  `NowPlayingBrowserTabs` for System First metadata enrichment, but it is not
+  wired into the live `CommandRouter` path yet. Do not describe it as the
+  active selector.
 - The per-application native adapters were removed in Stage 5; native players
   come only from `NowPlayingNativeTabs`. Applications that do not register with
   MediaRemote are not exposed.

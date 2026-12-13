@@ -1,10 +1,13 @@
 # Now Playing browser players and Raise/Hide
 
 - Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
-  phantom-player visibility update: 2026-12-12.
+  phantom-player visibility update: 2026-12-12; System First metadata update:
+  2026-12-13.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
-  legacy web strategies and extension.
+  legacy web strategies and extension. The System First metadata update makes
+  browser players prefer the matched macOS Now Playing metadata while keeping
+  the page metadata as fallback.
 - Scope: make tabs reported by the Stage 2 browser bridge first-class players in
   the existing player selection, and use the existing **Raise/Hide Active
   Player Window** shortcut on the selected tab, whether it is playing or
@@ -31,6 +34,53 @@ restore it even if it is paused.
 `NowPlayingClient` with a bridge tab by bundle and metadata, and it never
 filters clients by `isPlaying` and never overrides `activeApp.activeTab`. Stage 4
 uses it for command routing; Raise/Hide works from the selected `TabAdapter`.
+The reverse direction (`resolveClient`) matches a playing bridge tab to a
+playing client for System First metadata and also never selects a player.
+
+## System First browser metadata
+
+Page metadata remains the fallback. For a playing bridge tab with a confident
+playing MediaRemote match, the adapter prefers the system metadata per field:
+
+| Field | Playing tab with a confident match | Otherwise |
+|---|---|---|
+| title | system title, else page `mediaTitle`, else page `title` | page `mediaTitle`, else page `title` |
+| artist | system artist, else page artist | page artist |
+| album | system album, else page album | page album |
+| progress | system elapsed/duration when both are usable, else page position/duration | page position/duration |
+| artwork | page `artworkURLs.first` (system artwork is Phase 2) | page `artworkURLs.first` |
+| playback and selection | bridge `playbackState` | bridge `playbackState` |
+
+Matching rules:
+
+- the client's effective bundle, parent bundle or stripped helper bundle must
+  match the bridge instance bundle;
+- the bridge tab and the client must both be playing and the bridge data must be
+  fresh;
+- when the instance has exactly one playing media tab and exactly one matching
+  playing client, the pair is accepted directly. This is the Safari case: the
+  isolated content script only reports `document.title`, so text scoring cannot
+  find the system track;
+- otherwise the shared title/artist/album/playback/duration/position scoring is
+  applied from tab to client;
+- a low score, a close score between two clients, or a close score between two
+  playing tabs returns `nil`, and the adapter keeps page metadata. Ambiguity
+  fails closed in both directions.
+
+`NowPlayingBrowserTabs.tabs()` reads `NowPlayingCoordinator.snapshotSync()`
+(player selection already refreshes it), matches each playing tab and stores the
+client in the cached `BrowserBridgeTabAdapter` snapshot. `title()` and
+`trackInfo()` merge the fields; `isPlaying()`, `frontmost()`, Raise/Hide and
+command routing still use only the bridge. A debug log line per browser player
+reports `metadata=system|page|mixed` with the merged title, artist, progress
+and artwork origins, so this class of mismatch is visible without opening the
+menu.
+
+The Safari page fallback is documented in
+[Browser bridge protocol and extensions](nowplaying-browser-bridge.md): the
+MAIN-world script publishes `navigator.mediaSession.metadata` to the isolated
+content script. Page metadata is therefore still collected correctly when the
+system match is unavailable.
 
 ## Stage 4 command routing
 
@@ -84,8 +134,10 @@ tabs, generic native players and Sonos rooms.
 
 `BrowserBridgeTabAdapter` is a `TabAdapter` for one `instanceId#tabId`:
 
-- `title`, `URL`, `key`, `trackInfo` come from the bridge tab;
-- `isPlaying` comes from `playbackState`;
+- `title` and `trackInfo` come from the System First merged metadata: system
+  title/artist/album and progress when a playing tab is confidently matched,
+  page values otherwise. `URL` and `key` come from the bridge tab;
+- `isPlaying` comes from `playbackState`; the system match never changes it;
 - `frontmost` is true when the browser process is active
   (`NSRunningApplication.isActive` for the bridge instance PID) and the
   extension reports this tab as the active tab of the **last focused browser
@@ -108,9 +160,11 @@ The shared application-activation model and the adapter contract are documented
 in `docs/adapter-application-activation.md`.
 
 `NowPlayingBrowserTabs` builds and caches adapters from
-`BrowserBridgeService.activeInstances` on every `refreshTabs` call. Cached
-identity keeps `BSActiveTab` and the raise state stable across menu refreshes.
-Tabs without media metadata are not exposed.
+`BrowserBridgeService.activeInstances` on every `refreshTabs` call. It also
+reads the current MediaRemote client list through
+`NowPlayingCoordinator.snapshotSync()` and caches the matched client with each
+adapter. Cached identity keeps `BSActiveTab` and the raise state stable across
+menu refreshes. Tabs without media metadata are not exposed.
 
 ## Generic native players
 
@@ -261,6 +315,12 @@ items:
 
 ## Verification
 
+- System First metadata (2026-12-13): clean Debug build of `Beardie`;
+  `BeardieTests` 68/68 (59 baseline + 9 new). New tests cover single playing
+  tab and client matching despite a document title, system title/artist/album
+  precedence, per-field page fallback, paused tab/client page fallback,
+  ambiguous playing tabs, reverse scoring, progress precedence and merged
+  `title()`/`trackInfo()`. Existing resolver and command-routing tests pass.
 - Sonos: with Local Network permission allowed, the app discovered
   `groups=2 rooms=2 tabs=1 [Зал | Кухня]`; opening Controllers repeatedly
   produced at most one SSDP probe per opening and no repeated group
@@ -332,6 +392,10 @@ items:
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
+- System First metadata requires a playing MediaRemote client for the same
+  browser. A paused tab or client, a missing client, or an ambiguous match
+  keeps page metadata. System artwork is not used in this phase; artwork stays
+  page-owned.
 - Bridge `next`/`previous` prefer the page's Media Session action handlers.
   When a handler is missing but the tab has an audio/video element, the content
   script seeks that element by 15 seconds. A browser-wide MediaRemote fallback
