@@ -19,8 +19,8 @@ enum BrowserMetadataOrigin: String {
 
 /// Metadata for one browser player after applying System First precedence.
 ///
-/// The System First rule applies only to a playing bridge tab with a
-/// confidently matched playing MediaRemote client. System title, artist and
+/// The System First rule applies to any bridge tab with a confidently matched
+/// MediaRemote client, regardless of playback state. System title, artist and
 /// album win per field; page values fill missing fields. System progress wins
 /// when both elapsed time and duration are usable. System artwork wins when a
 /// local file URL is available for the matched client; page artwork is the
