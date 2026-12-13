@@ -1,10 +1,13 @@
 # Now Playing browser players and Raise/Hide
 
 - Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
-  phantom-player visibility update: 2026-12-12.
+  phantom-player visibility update: 2026-12-12; System First metadata update:
+  2026-12-13; System First artwork update: 2026-12-13.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
-  legacy web strategies and extension.
+  legacy web strategies and extension. The System First updates make browser
+  players prefer the matched macOS Now Playing metadata and artwork while
+  keeping the page metadata as fallback.
 - Scope: make tabs reported by the Stage 2 browser bridge first-class players in
   the existing player selection, and use the existing **Raise/Hide Active
   Player Window** shortcut on the selected tab, whether it is playing or
@@ -25,12 +28,75 @@ Stage 3 does not introduce a second player selector. The app already has one:
 
 `isPlaying` is a signal for **selection**. It is not a condition for Raise/Hide.
 Once the mechanism has selected a browser tab, the shortcut must raise and
-restore it even if it is paused.
+restore it even if it is paused. It is also not a gate for System First matching:
+whenever the current tab is confidently identified with a MediaRemote client,
+that client's metadata and artwork are preferred even when the tab is paused or
+stopped. Page data only fills missing fields or is used when no confident,
+unambiguous match exists.
 
 `BrowserTargetResolver` is a matcher, not a selector. It associates a
 `NowPlayingClient` with a bridge tab by bundle and metadata, and it never
 filters clients by `isPlaying` and never overrides `activeApp.activeTab`. Stage 4
 uses it for command routing; Raise/Hide works from the selected `TabAdapter`.
+The reverse direction (`resolveClient`) matches a bridge tab to a MediaRemote
+client regardless of playback state for System First metadata and artwork, and
+also never selects a player.
+
+## System First browser metadata
+
+Page metadata remains the fallback. For a bridge tab with a confident
+MediaRemote match, playing or paused, the adapter prefers the system metadata
+and artwork per field:
+
+| Field | Confident system match (any playback state) | No confident match |
+|---|---|---|
+| title | system title, else page `mediaTitle`, else page `title` | page `mediaTitle`, else page `title` |
+| artist | system artist, else page artist | page artist |
+| album | system album, else page album | page album |
+| progress | system elapsed/duration when both are usable, else page position/duration | page position/duration |
+| artwork | system artwork file URL when available, else page `artworkURLs.first` | page `artworkURLs.first` |
+| playback and selection | bridge `playbackState` (unchanged) | bridge `playbackState` (unchanged) |
+
+Matching rules:
+
+- the client's effective bundle, parent bundle or stripped helper bundle must
+  match the bridge instance bundle;
+- the bridge tab and the client may be in any playback state; playback state
+  only contributes to the score as a tiebreaker, never as a hard filter;
+- paused tabs use the bridge instance lifetime (120 seconds) instead of the
+  15-second playing-data freshness gate;
+- when the instance has exactly one media tab and exactly one matching client,
+  the pair is accepted directly, again regardless of playback state. This is
+  the Safari case: the isolated content script only reports `document.title`,
+  so text scoring cannot find the system track;
+- otherwise the shared title/artist/album/playback/duration/position scoring is
+  applied from tab to client;
+- a low score, a close score between two clients, or a close score between two
+  media tabs returns `nil`, and the adapter keeps page metadata. Ambiguity
+  fails closed in both directions.
+
+`NowPlayingBrowserTabs.tabs()` reads `NowPlayingCoordinator.snapshotSync()`
+(player selection already refreshes it), matches each exposed media tab
+(playing or paused) and stores the client in the cached
+`BrowserBridgeTabAdapter` snapshot. `title()` and `trackInfo()` merge the
+fields; `isPlaying()`, `frontmost()`, Raise/Hide and command routing still use
+only the bridge. Artwork bytes are fetched and cached on demand for the matched
+client (memory plus the app Caches directory); playing tabs prefetch during the
+refresh and a selected paused tab fetches lazily in `trackInfo()`. Artwork is
+never embedded in every snapshot. A debug log line per browser player reports
+`metadata=system|page|mixed` and `artwork=system|page|none`, so this class of
+mismatch is visible without opening the menu.
+
+The system artwork file and the page artwork URL both flow through the same
+notification attachment path. The notification service decodes ImageIO-readable
+formats and re-encodes to JPEG before creating `UNNotificationAttachment`, so
+AVIF/TIFF covers are not rejected with `UNErrorDomain` 101.
+
+The Safari page fallback is documented in
+[Browser bridge protocol and extensions](nowplaying-browser-bridge.md): the
+MAIN-world script publishes `navigator.mediaSession.metadata` to the isolated
+content script. Page metadata is therefore still collected correctly when the
+system match is unavailable.
 
 ## Stage 4 command routing
 
@@ -84,8 +150,10 @@ tabs, generic native players and Sonos rooms.
 
 `BrowserBridgeTabAdapter` is a `TabAdapter` for one `instanceId#tabId`:
 
-- `title`, `URL`, `key`, `trackInfo` come from the bridge tab;
-- `isPlaying` comes from `playbackState`;
+- `title` and `trackInfo` come from the System First merged metadata: system
+  title/artist/album/progress/artwork when a tab is confidently matched (playing
+  or paused), page values otherwise. `URL` and `key` come from the bridge tab;
+- `isPlaying` comes from `playbackState`; the system match never changes it;
 - `frontmost` is true when the browser process is active
   (`NSRunningApplication.isActive` for the bridge instance PID) and the
   extension reports this tab as the active tab of the **last focused browser
@@ -108,9 +176,11 @@ The shared application-activation model and the adapter contract are documented
 in `docs/adapter-application-activation.md`.
 
 `NowPlayingBrowserTabs` builds and caches adapters from
-`BrowserBridgeService.activeInstances` on every `refreshTabs` call. Cached
-identity keeps `BSActiveTab` and the raise state stable across menu refreshes.
-Tabs without media metadata are not exposed.
+`BrowserBridgeService.activeInstances` on every `refreshTabs` call. It also
+reads the current MediaRemote client list through
+`NowPlayingCoordinator.snapshotSync()` and caches the matched client with each
+adapter. Cached identity keeps `BSActiveTab` and the raise state stable across
+menu refreshes. Tabs without media metadata are not exposed.
 
 ## Generic native players
 
@@ -119,6 +189,16 @@ snapshot as `NowPlayingNativeTabAdapter` players. The adapter implements the sam
 `TabAdapter` contract as the bridge and uses `runningSBApplication` for
 activation and hiding. Media commands are targeted MediaRemote transactions
 through `CommandRouter`.
+
+`NowPlayingNativeTabAdapter.trackInfo()` now uses the shared
+`NowPlayingArtworkStore`: the playing native clients' artwork is prefetched
+during `NowPlayingNativeTabs.tabs()` (working queue, cached by fingerprint), and
+a selected paused native client fetches its artwork lazily from `trackInfo()`.
+If the artwork is not ready or the fetch fails, the image stays empty instead of
+failing the notification. The same notification conversion that handles browser
+AVIF/TIFF artwork handles native artwork. The track-info notification path now
+shows the track data for a paused player that has metadata; the default
+notification is reserved for a player with no track data.
 
 The source excludes:
 
@@ -261,6 +341,25 @@ items:
 
 ## Verification
 
+- System First metadata and artwork (2026-12-13): clean Debug build of
+  `Beardie`; `BeardieTests` 80/80 (59 baseline + 9 Phase 1 + 12 Phase 2). New
+  Phase 2 tests cover system artwork precedence for playing and paused tabs,
+  page artwork fallback, artwork request identity, the single-client artwork
+  fallback parser, AVIF-to-JPEG notification conversion, native `trackInfo()`
+  artwork present/missing, the shared native artwork cache path, paused tab ↔
+  paused client matching, paused no-match and ambiguity fallback, and paused
+  tabs within the 120-second instance lifetime. Existing resolver and
+  command-routing tests pass.
+- Paused System First live verification: pending the user pausing Koel/NaviBeat
+  and pressing the track-info shortcut on the current build. The expected log is
+  `metadata=system` and `artwork=system`, `image: exists`, and no
+  `UNErrorDomain` 101.
+- Safari System First artwork E2E (macOS 27.2.1): a playing Koel tab logged
+  `metadata=system ... artwork=system`; the app fetched 1,003,430 bytes of
+  `image/tiff` artwork and the track-info notification converted it to JPEG
+  (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
+  `UNErrorDomain` 101. Paused system-first matching is covered by unit tests;
+  live paused verification is pending the user shortcut on the current build.
 - Sonos: with Local Network permission allowed, the app discovered
   `groups=2 rooms=2 tabs=1 [Зал | Кухня]`; opening Controllers repeatedly
   produced at most one SSDP probe per opening and no repeated group
@@ -332,6 +431,15 @@ items:
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
+- System First metadata and artwork apply whenever the current browser tab or
+  native player is confidently identified with a MediaRemote client, regardless
+  of whether it is playing, paused or stopped. Paused browser tabs use the
+  120-second bridge instance lifetime; ambiguous or missing matches keep page
+  data. Artwork is fetched only for the matched client and cached locally; a
+  missing or unreadable system image falls back to page artwork.
+- Notification covers are decoded with ImageIO and re-encoded to JPEG. This
+  supports AVIF/TIFF sources without `UNErrorDomain` 101, but animated artwork
+  is flattened to a single frame.
 - Bridge `next`/`previous` prefer the page's Media Session action handlers.
   When a handler is missing but the tab has an audio/video element, the content
   script seeks that element by 15 seconds. A browser-wide MediaRemote fallback

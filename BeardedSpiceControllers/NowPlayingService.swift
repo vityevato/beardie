@@ -18,7 +18,7 @@ final class NowPlayingService {
     private let queue = DispatchQueue(label: "com.calm-apps.mac.beardie.nowplaying")
     private let runner: MediaRemoteAdapterRunning?
     private let snapshotCache = NowPlayingSnapshotCache(ttl: 1.0)
-    private let artworkCache = ArtworkCache()
+    private let artworkCache = ArtworkCache(capacity: 16)
     private let electionController: ElectionController
 
     private var lastError: String?
@@ -68,7 +68,7 @@ final class NowPlayingService {
                 return
             }
 
-            runner.run(arguments: ["clients", "--no-artwork", "--now"], timeout: 5) { result in
+            runner.run(arguments: ["clients", "--now"], timeout: 5) { result in
                 self.queue.async {
                     switch result {
                     case .success(let data):
@@ -113,6 +113,80 @@ final class NowPlayingService {
                 targetedCommandsAvailable: capabilities.targetedCommands
             )
             completion(health)
+        }
+    }
+
+    /// Returns the artwork bytes for one client. The snapshot normally carries
+    /// the artwork bytes (and thus a content fingerprint); when a client only
+    /// reports the artwork MIME type, the service fetches the image on demand
+    /// through `get --bundle-id` for that client's effective bundle. Only the
+    /// selected/playing client is requested this way.
+    func artwork(fingerprint: String, completion: @escaping (Data?) -> Void) {
+        queue.async {
+            if let artwork = self.artworkCache.data(for: fingerprint) {
+                completion(artwork)
+                return
+            }
+
+            guard
+                let client = self.lastSnapshot?.clients.first(where: {
+                    $0.artworkRequestIdentifier == fingerprint
+                }),
+                let bundleIdentifier = client.effectiveBundleIdentifier ?? client.bundleIdentifier,
+                let runner = self.runner
+            else {
+                completion(nil)
+                return
+            }
+
+            let isSyntheticRequest = fingerprint.hasPrefix("request:")
+            runner.run(
+                arguments: ["get", "--bundle-id=\(bundleIdentifier)"],
+                timeout: 8
+            ) { result in
+                self.queue.async {
+                    guard case .success(let data) = result else {
+                        completion(nil)
+                        return
+                    }
+                    do {
+                        let clients = try NowPlayingParser.parseClientList(
+                            from: data,
+                            artworkCache: self.artworkCache
+                        )
+                        let fetched = clients.first {
+                            $0.artworkFingerprint == fingerprint
+                                || (isSyntheticRequest && $0.sourceIdentifier == client.sourceIdentifier)
+                        }
+                        guard let fetched else {
+                            completion(nil)
+                            return
+                        }
+                        let realFingerprint = fetched.artworkFingerprint
+                        let artwork = realFingerprint.flatMap {
+                            self.artworkCache.data(for: $0)
+                        } ?? self.artworkCache.data(for: fingerprint)
+                        guard let artwork else {
+                            completion(nil)
+                            return
+                        }
+                        if let realFingerprint, realFingerprint != fingerprint {
+                            self.artworkCache.store(artwork, fingerprint: realFingerprint)
+                        }
+                        self.artworkCache.store(artwork, fingerprint: fingerprint)
+                        DDLogDebug(
+                            "NowPlaying artwork: fetched bundle=\(bundleIdentifier) "
+                                + "bytes=\(artwork.count) key=\(fingerprint.prefix(12))"
+                        )
+                        completion(artwork)
+                    } catch {
+                        DDLogError(
+                            "NowPlaying artwork fetch failed: \(error.localizedDescription)"
+                        )
+                        completion(nil)
+                    }
+                }
+            }
         }
     }
 

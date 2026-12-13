@@ -441,6 +441,529 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(adapter.browserDisplayName, "com.google.Chrome")
     }
 
+    // MARK: - System First metadata
+
+    func testSinglePlayingTabIsMatchedDespiteDocumentTitle() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Koel ♫ Music",
+            artist: nil,
+            playbackState: "playing",
+            position: 12,
+            duration: 200,
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.apple.Safari", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "Summer Connection",
+            artist: "Taeko Ohnuki",
+            album: "Sunshower",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            duration: 210,
+            elapsedTime: 30
+        )
+
+        let match = BrowserTargetResolver.resolveClient(
+            instance: instance,
+            tab: tab,
+            clients: [client],
+            now: now
+        )
+        XCTAssertEqual(match?.title, "Summer Connection")
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: match)
+        XCTAssertEqual(metadata.title, "Summer Connection")
+        XCTAssertEqual(metadata.artist, "Taeko Ohnuki")
+        XCTAssertEqual(metadata.album, "Sunshower")
+        XCTAssertEqual(metadata.source, .system)
+        XCTAssertEqual(metadata.position, 30)
+        XCTAssertEqual(metadata.duration, 210)
+        XCTAssertEqual(metadata.progressSource, .system)
+    }
+
+    func testMissingSystemFieldsUsePageValues() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            album: "Page Album",
+            playbackState: "playing",
+            position: 12,
+            duration: 200,
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "System Title",
+            artist: nil,
+            album: nil,
+            bundleIdentifier: "com.google.Chrome"
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: client)
+        XCTAssertEqual(metadata.title, "System Title")
+        XCTAssertEqual(metadata.artist, "Page Artist")
+        XCTAssertEqual(metadata.album, "Page Album")
+        XCTAssertEqual(metadata.source, .mixed)
+        XCTAssertEqual(metadata.position, 12)
+        XCTAssertEqual(metadata.progressSource, .page)
+    }
+
+    func testPausedTabMatchesPausedSystemClient() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "System Title",
+            artist: "System Artist",
+            bundleIdentifier: "com.google.Chrome",
+            isPlaying: false
+        )
+
+        let match = BrowserTargetResolver.resolveClient(
+            instance: instance,
+            tab: tab,
+            clients: [client],
+            now: now
+        )
+        XCTAssertEqual(match?.title, "System Title")
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: match)
+        XCTAssertEqual(metadata.title, "System Title")
+        XCTAssertEqual(metadata.artist, "System Artist")
+        XCTAssertEqual(metadata.source, .system)
+    }
+
+    func testPausedTabWithNoSystemMatchUsesPageMetadata() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: [],
+                now: now
+            )
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: nil)
+        XCTAssertEqual(metadata.title, "Page Title")
+        XCTAssertEqual(metadata.artist, "Page Artist")
+        XCTAssertEqual(metadata.source, .page)
+    }
+
+    func testPausedTabWithAmbiguousSystemClientsUsesPageMetadata() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Same Song",
+            artist: "Same Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let clients = [
+            makeClient(
+                title: "Same Song",
+                artist: "Same Artist",
+                bundleIdentifier: "com.google.Chrome",
+                isPlaying: false
+            ),
+            makeClient(
+                title: "Same Song",
+                artist: "Same Artist",
+                bundleIdentifier: "com.google.Chrome",
+                isPlaying: false
+            )
+        ]
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: clients,
+                now: now
+            )
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: nil)
+        XCTAssertEqual(metadata.title, "Same Song")
+        XCTAssertEqual(metadata.source, .page)
+    }
+
+    func testPausedTabWithinInstanceLifetimeMatches() {
+        let now = Date()
+        let oldTabDate = now.addingTimeInterval(-60)
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Paused Song",
+            artist: "Artist",
+            playbackState: "paused",
+            updatedAt: oldTabDate
+        )
+        let instance = makeInstance(
+            bundleIdentifier: "com.google.Chrome",
+            tabs: [tab],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Paused Song",
+            artist: "Artist",
+            bundleIdentifier: "com.google.Chrome",
+            isPlaying: false
+        )
+
+        XCTAssertEqual(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: [client],
+                now: now
+            )?.title,
+            "Paused Song"
+        )
+    }
+
+    func testAmbiguousPlayingTabsUsePageMetadata() {
+        let now = Date()
+        let tabs = [
+            makeTab(tabId: 1, mediaTitle: "Same Song", artist: "Same Artist", playbackState: "playing", updatedAt: now),
+            makeTab(tabId: 2, mediaTitle: "Same Song", artist: "Same Artist", playbackState: "playing", updatedAt: now)
+        ]
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: tabs, updatedAt: now)
+        let client = makeClient(
+            title: "Same Song",
+            artist: "Same Artist",
+            bundleIdentifier: "com.google.Chrome"
+        )
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tabs[0],
+                clients: [client],
+                now: now
+            )
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tabs[0], systemClient: nil)
+        XCTAssertEqual(metadata.title, "Same Song")
+        XCTAssertEqual(metadata.artist, "Same Artist")
+        XCTAssertEqual(metadata.source, .page)
+    }
+
+    func testProgressFallsBackToPageWhenSystemProgressIsIncomplete() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "playing",
+            position: 12,
+            duration: 200,
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "System Title",
+            artist: nil,
+            bundleIdentifier: "com.google.Chrome",
+            duration: 200,
+            elapsedTime: nil
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: client)
+        XCTAssertEqual(metadata.position, 12)
+        XCTAssertEqual(metadata.duration, 200)
+        XCTAssertEqual(metadata.progressSource, .page)
+    }
+
+    func testPausedSystemClientMatchesWithDirectPairing() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "System Title",
+            artist: "System Artist",
+            bundleIdentifier: "com.google.Chrome",
+            isPlaying: false
+        )
+
+        XCTAssertEqual(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: [client],
+                now: now
+            )?.title,
+            "System Title"
+        )
+    }
+
+    func testSystemClientMustMatchBrowserBundle() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "playing",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "System Title",
+            artist: "System Artist",
+            bundleIdentifier: "com.apple.Safari"
+        )
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: [client],
+                now: now
+            )
+        )
+    }
+
+    func testReverseScoringSelectsTheMatchingTabAmongSeveralPlayingTabs() {
+        let now = Date()
+        let otherTab = makeTab(
+            tabId: 1,
+            mediaTitle: "Completely Different",
+            artist: "Other Artist",
+            playbackState: "playing",
+            updatedAt: now
+        )
+        let songTab = makeTab(
+            tabId: 2,
+            mediaTitle: "Song",
+            artist: "Artist",
+            playbackState: "playing",
+            updatedAt: now
+        )
+        let instance = makeInstance(
+            bundleIdentifier: "com.google.Chrome",
+            tabs: [otherTab, songTab],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Song",
+            artist: "Artist",
+            bundleIdentifier: "com.google.Chrome",
+            duration: 200,
+            elapsedTime: 30
+        )
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: otherTab,
+                clients: [client],
+                now: now
+            )
+        )
+        XCTAssertEqual(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: songTab,
+                clients: [client],
+                now: now
+            )?.title,
+            "Song"
+        )
+    }
+
+    func testBridgeTabAdapterMergesSystemMetadataIntoTitleAndTrackInfo() throws {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Koel ♫ Music",
+            artist: nil,
+            playbackState: "playing",
+            position: 12,
+            duration: 200,
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.apple.Safari", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "Summer Connection",
+            artist: "Taeko Ohnuki",
+            album: "Sunshower",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            duration: 210,
+            elapsedTime: 30
+        )
+        let adapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: tab,
+            systemClient: client
+        )
+
+        XCTAssertEqual(adapter.title(), "Summer Connection")
+        XCTAssertTrue(adapter.isPlaying())
+
+        let info = try XCTUnwrap(adapter.trackInfo())
+        XCTAssertEqual(info.track, "Summer Connection")
+        XCTAssertEqual(info.artist, "Taeko Ohnuki")
+        XCTAssertEqual(info.album, "Sunshower")
+        XCTAssertEqual(info.progress, "0:30 / 3:30")
+    }
+
+    func testSystemArtworkWinsForPlayingAndPausedTabs() throws {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let systemArtwork = URL(string: "file:///Users/test/nowplaying-artwork/cover.avif")!
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "playing",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.apple.Safari", tabs: [tab], updatedAt: now)
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            album: "Sunshower",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let playing = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        XCTAssertEqual(playing.artworkSource, .system)
+        XCTAssertEqual(playing.artworkURLs, [systemArtwork.absoluteString])
+
+        let adapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        let track = try XCTUnwrap(adapter.trackInfo())
+        XCTAssertEqual((track.image as? URL)?.absoluteString, systemArtwork.absoluteString)
+
+        let pausedTab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "paused",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let paused = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: pausedTab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        XCTAssertEqual(paused.artworkSource, .system)
+        XCTAssertEqual(paused.artworkURLs, [systemArtwork.absoluteString])
+        XCTAssertEqual(paused.title, "Law of Nature")
+        XCTAssertEqual(paused.artist, "Taeko Ohnuki")
+        XCTAssertEqual(paused.album, "Sunshower")
+        XCTAssertEqual(paused.source, .system)
+
+        let pausedAdapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: pausedTab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        let pausedTrack = try XCTUnwrap(pausedAdapter.trackInfo())
+        XCTAssertEqual(pausedTrack.track, "Law of Nature")
+        XCTAssertEqual(pausedTrack.artist, "Taeko Ohnuki")
+        XCTAssertEqual(pausedTrack.album, "Sunshower")
+        XCTAssertEqual((pausedTrack.image as? URL)?.absoluteString, systemArtwork.absoluteString)
+    }
+
+    func testPausedTabWithoutSystemArtworkUsesPageArtwork() {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "paused",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            bundleIdentifier: "com.apple.Safari",
+            isPlaying: false,
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: nil
+        )
+        XCTAssertEqual(metadata.source, .system)
+        XCTAssertEqual(metadata.artworkSource, .page)
+        XCTAssertEqual(metadata.artworkURLs, [pageArtwork])
+    }
+
+    func testSystemArtworkFallsBackToPageWhenFileIsMissing() {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "playing",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            bundleIdentifier: "com.apple.Safari",
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: nil
+        )
+        XCTAssertEqual(metadata.artworkSource, .page)
+        XCTAssertEqual(metadata.artworkURLs, [pageArtwork])
+    }
+
     // MARK: - Fixtures
 
     private func makeClient(
@@ -451,7 +974,9 @@ final class BrowserTargetResolverTests: XCTestCase {
         parentBundleIdentifier: String? = nil,
         isPlaying: Bool = true,
         duration: Double? = nil,
-        elapsedTime: Double? = nil
+        elapsedTime: Double? = nil,
+        artworkMimeType: String? = nil,
+        artworkFingerprint: String? = nil
     ) -> NowPlayingClient {
         NowPlayingClient(
             sourceIdentifier: "\(bundleIdentifier ?? "unknown")-\(title ?? "untitled")",
@@ -468,8 +993,8 @@ final class BrowserTargetResolverTests: XCTestCase {
             elapsedTime: elapsedTime,
             timestamp: nil,
             supportedCommands: [],
-            artworkMimeType: nil,
-            artworkFingerprint: nil
+            artworkMimeType: artworkMimeType,
+            artworkFingerprint: artworkFingerprint
         )
     }
 
@@ -500,6 +1025,7 @@ final class BrowserTargetResolverTests: XCTestCase {
         playbackState: String?,
         position: Double? = nil,
         duration: Double? = nil,
+        artworkURLs: [String] = [],
         updatedAt: Date
     ) -> BrowserBridgeTab {
         BrowserBridgeTab(
@@ -514,7 +1040,7 @@ final class BrowserTargetResolverTests: XCTestCase {
             playbackState: playbackState,
             position: position,
             duration: duration,
-            artworkURLs: [],
+            artworkURLs: artworkURLs,
             updatedAt: updatedAt
         )
     }

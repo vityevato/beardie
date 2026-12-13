@@ -9,6 +9,10 @@
 
   const api = NP.api;
   let sendTimer = null;
+  const METADATA_SOURCE = "beardie-nowplaying";
+  const METADATA_TYPE = "mediaSessionMetadata";
+  const METADATA_REQUEST_EVENT = "beardie-nowplaying-metadata-request";
+  let bridgedMetadata = null;
 
   function mediaElements() {
     return Array.from(document.querySelectorAll("audio, video"));
@@ -27,32 +31,61 @@
     );
   }
 
-  function metadata() {
-    const session = navigator.mediaSession;
-    const data = session && session.metadata;
-    if (!data) {
-      return {
-        title: document.title || null,
-        artist: null,
-        album: null,
-        artworkURLs: []
-      };
+  function directSessionMetadata() {
+    try {
+      const session = navigator.mediaSession;
+      return session && session.metadata ? session.metadata : null;
+    } catch (_) {
+      return null;
     }
+  }
+
+  function normalizeBridgedMetadata(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    function cleanText(candidate) {
+      if (typeof candidate !== "string") {
+        return null;
+      }
+      const trimmed = candidate.trim();
+      return trimmed ? trimmed : null;
+    }
+    const title = cleanText(value.title);
+    const artist = cleanText(value.artist);
+    const album = cleanText(value.album);
+    const artworkURLs = Array.isArray(value.artworkURLs)
+      ? value.artworkURLs.filter((url) => typeof url === "string" && url)
+      : [];
+    if (!title && !artist && !album && artworkURLs.length === 0) {
+      return null;
+    }
+    return { title: title, artist: artist, album: album, artworkURLs: artworkURLs };
+  }
+
+  function metadata() {
+    const bridged = bridgedMetadata;
+    const data = directSessionMetadata();
+    const artworkURLs = bridged && bridged.artworkURLs.length
+      ? bridged.artworkURLs
+      : ((data && data.artwork)
+        ? data.artwork.map((item) => item.src).filter(Boolean)
+        : []);
     return {
-      title: data.title || document.title || null,
-      artist: data.artist || null,
-      album: data.album || null,
-      artworkURLs: (data.artwork || []).map((item) => item.src).filter(Boolean)
+      title: (bridged && bridged.title) || (data && data.title) || document.title || null,
+      artist: (bridged && bridged.artist) || (data && data.artist) || null,
+      album: (bridged && bridged.album) || (data && data.album) || null,
+      artworkURLs: artworkURLs
     };
   }
 
   function collectState() {
     const element = primaryMediaElement();
     const session = navigator.mediaSession;
-    const sessionMetadata = session && session.metadata;
-    // Some players (for example SoundCloud) expose playback only through the
-    // Media Session API and keep no audio/video element in the page. Keep such
-    // a player visible and controllable instead of dropping it entirely.
+    // Safari's isolated content script cannot read the page's Media Session
+    // metadata; the MAIN-world shim posts it to this window instead. A page
+    // with neither a media element nor Media Session metadata is not a player.
+    const sessionMetadata = bridgedMetadata || (session && session.metadata);
     if (!element && !sessionMetadata) {
       return null;
     }
@@ -98,6 +131,22 @@
     (eventName) => document.addEventListener(eventName, scheduleState, true)
   );
   document.addEventListener("visibilitychange", scheduleState, true);
+
+  window.addEventListener("message", function (event) {
+    if (!event || (event.source && event.source !== window)) {
+      return;
+    }
+    const data = event.data;
+    if (!data || data.source !== METADATA_SOURCE || data.type !== METADATA_TYPE) {
+      return;
+    }
+    const next = normalizeBridgedMetadata(data.metadata);
+    if (JSON.stringify(next) === JSON.stringify(bridgedMetadata)) {
+      return;
+    }
+    bridgedMetadata = next;
+    scheduleState();
+  });
 
   function seekFallback(command) {
     const element = primaryMediaElement();
@@ -231,6 +280,15 @@
     }
     return false;
   });
+
+  // The MAIN-world shim may have published its metadata before this content
+  // script attached its listener. Ask for a snapshot; the shim replies with a
+  // postMessage that the listener above consumes.
+  try {
+    document.dispatchEvent(new CustomEvent(METADATA_REQUEST_EVENT));
+  } catch (_) {
+    // The shim is optional; the next metadata change or poll retries.
+  }
 
   sendState();
 })();

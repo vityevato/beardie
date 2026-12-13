@@ -70,6 +70,25 @@ final class NowPlayingXPCClient {
         }
     }
 
+    /// Fetches artwork bytes for a fingerprint carried by the snapshot.
+    func fetchArtwork(
+        fingerprint: String,
+        completion: @escaping (Result<Data, Error>) -> Void
+    ) {
+        guard let proxy else {
+            completion(.failure(NowPlayingXPCError.proxyUnavailable))
+            return
+        }
+
+        proxy.getNowPlayingArtwork(withFingerprint: fingerprint) { data in
+            guard let data, !data.isEmpty else {
+                completion(.failure(NowPlayingXPCError.invalidPayload))
+                return
+            }
+            completion(.success(data))
+        }
+    }
+
     func reset(completion: @escaping (Bool) -> Void) {
         guard let proxy else {
             completion(false)

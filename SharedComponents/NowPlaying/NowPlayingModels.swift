@@ -46,7 +46,23 @@ struct NowPlayingClient: Codable, Equatable {
     }
 
     var hasArtwork: Bool {
-        artworkFingerprint != nil
+        artworkRequestIdentifier != nil
+    }
+
+    /// Stable key for fetching artwork on demand.
+    ///
+    /// The snapshot usually carries a content fingerprint. Some clients (for
+    /// example Safari through `clients`) report only an artwork MIME type and
+    /// omit the bytes; in that case the XPC service can fetch the image through
+    /// `get --bundle-id` for this identity and cache it under the same key.
+    var artworkRequestIdentifier: String? {
+        if let artworkFingerprint, !artworkFingerprint.isEmpty {
+            return artworkFingerprint
+        }
+        guard let artworkMimeType, !artworkMimeType.isEmpty else {
+            return nil
+        }
+        return "request:\(sourceIdentifier)|\(artworkMimeType.lowercased())"
     }
 
     /// True when any track metadata field has non-whitespace content. A

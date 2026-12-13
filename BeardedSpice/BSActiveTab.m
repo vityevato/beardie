@@ -276,13 +276,8 @@ dispatch_queue_t notificationQueue(void);
 
 - (void)_showNotificationUsingFallback:(BOOL)fallback {
 
-    // this for trackInfo when is not playing
-    if (fallback && ![self isPlaying]) {
-        [self showDefaultNotification];
-        return;
-    }
-    
-    // other cases
+    // System metadata/artwork is used even when the player is paused. The
+    // fallback default notification is only for a player with no track data.
     
     BSTrack *track = [_activeTab trackInfo];
 

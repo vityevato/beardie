@@ -96,20 +96,20 @@ it is loaded only by the XPC-side adapter runner.
 | [`runningSBApplication`](../BeardedSpice/runningSBApplication.m) | Activation/deactivation of the owning application, KVO on `isActive`, previous-app restore | AppKit, `NSRunningApplication` | `TabAdapter` and bridge/native players |
 | [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | Routes a command to the bridge, a targeted MediaRemote transaction, or the adapter fallback path | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting` | `BSActiveTab`, bridge/native adapters |
 | [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
-| [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
-| `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` | `BrowserBridgeService`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
-| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness | Shared Now Playing and bridge models | Unit tests; currently not wired into the live routing path |
-| [`NowPlayingCoordinator`](../BeardedSpice/Services/NowPlayingCoordinator.swift) | App-side XPC facade and cache for health, snapshots and synchronous command helpers | `NowPlayingXPCClient`, shared Now Playing models | `CommandRouter`, `AppDelegate`, `NowPlayingNativeTabs` |
-| [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot; filters browsers, Sonos, system agents and helpers | `NowPlayingCoordinator`, `CommandRouter` | `AppDelegate.playerTabs` |
-| [`NowPlayingNativeTabAdapter`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Generic native player backed by a targeted MediaRemote client | `TabAdapter`, `CommandRouter`, `runningSBApplication` | `NowPlayingNativeTabs` |
+| [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; System First metadata/artwork merge, Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
+| `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` and merges the matched MediaRemote metadata and artwork (System First) | `BrowserBridgeService`, `NowPlayingCoordinator`, `BrowserTargetResolver`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
+| [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, unit tests; not wired into live command routing |
+| [`NowPlayingCoordinator`](../BeardedSpice/Services/NowPlayingCoordinator.swift) | App-side XPC facade and cache for health, snapshots, artwork files and synchronous command helpers | `NowPlayingXPCClient`, shared Now Playing models, app Caches | `CommandRouter`, `AppDelegate`, `NowPlayingNativeTabs`, `NowPlayingBrowserTabs` |
+| [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot and prefetches playing clients' artwork; filters browsers, Sonos, system agents and helpers | `NowPlayingCoordinator`, `CommandRouter` | `AppDelegate.playerTabs` |
+| [`NowPlayingNativeTabAdapter`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Generic native player backed by a targeted MediaRemote client; System First artwork, playback and commands | `TabAdapter`, `CommandRouter`, `NowPlayingCoordinator`, `runningSBApplication` | `NowPlayingNativeTabs` |
 | [`NowPlayingXPCClient`](../BeardedSpice/Services/NowPlayingXPCClient.swift) | Typed wrapper around `BeardedSpiceControllersProtocol` Now Playing methods | XPC protocols, shared models | `NowPlayingCoordinator` |
 | [`SonosRoomsController`](../BeardedSpice/Sonos/SonosRoomsController.swift) | SSDP discovery, room/group state, Local Network probing, `SonosRoomsChanged` notifications and retry | RxSonosLib, `UserDefaults`, `NSNotification` | `AppDelegate`, Controllers preferences |
 | [`SonosTabAdapter`](../BeardedSpice/Sonos/SonosTabAdapter.swift) | Sonos group as a tab: playback, metadata, volume and progress | RxSonosLib, `TabAdapter`, `BSVolumeControlProtocol` | `SonosRoomsController.tabs` |
 | [`BeardedSpiceControllers`](../BeardedSpiceControllers/BeardedSpiceControllers.swift) | XPC protocol object; forwards shortcuts, media keys and Now Playing requests | `BSCService`, `NowPlayingService`, XPC protocols | `BeardieControllers` service |
 | [`BSCService`](../BeardedSpiceControllers/BSCService.swift) | Media keys, shortcut registration, volume, headphone listener and connection lifecycle | `SPMediaKeyTap`, `DDHidLib`, `BSShortcutEventTap`, `BSHeadphoneStatusListener` | XPC protocol object |
-| [`NowPlayingService`](../BeardedSpiceControllers/NowPlayingService.swift) | MediaRemote client snapshots, health, command execution and caches | `MediaRemoteAdapterRunner`, `ElectionController`, shared Now Playing models | XPC protocol object |
+| [`NowPlayingService`](../BeardedSpiceControllers/NowPlayingService.swift) | MediaRemote client snapshots, artwork fetch/cache, health, command execution | `MediaRemoteAdapterRunner`, `ElectionController`, shared Now Playing models, `ArtworkCache` | XPC protocol object |
 | [`ElectionController`](../BeardedSpiceControllers/ElectionController.swift) | Serialized election override transactions, targeted commands, pause-others and recovery | `MediaRemoteAdapterRunner`, shared models | `NowPlayingService` |
-| [`MediaRemoteAdapterRunner`](../BeardedSpiceControllers/MediaRemoteAdapterRunner.swift) | Runs the vendored Perl/MediaRemote adapter process with a timeout | `perl`, `MediaRemoteAdapter` resources | `NowPlayingService`, `ElectionController` |
+| [`MediaRemoteAdapterRunner`](../BeardedSpiceControllers/MediaRemoteAdapterRunner.swift) | Runs the vendored Perl/MediaRemote adapter process with concurrent stdout/stderr reads and a timeout | `perl`, `MediaRemoteAdapter` resources | `NowPlayingService`, `ElectionController` |
 | [`BSBrowserExtensionsController`](../BeardedSpice/BrowserExtensionsController/BSBrowserExtensionsController.swift) | Opens the browser-extension install sheet | `GetExtensions`, Preferences window | General Preferences |
 | `AppTabKeyEventTap`, `BSShortcuts`, `AppUpdater`, `UserNotifications` | Support services: recorder Tab interception, shortcut serialization, Sparkle updates and user notifications | CoreGraphics, KeyboardShortcuts, Sparkle, UserNotifications | AppDelegate, Preferences, Shortcuts pane |
 | [`BSStrategiesPreferencesViewController`](../BeardedSpice/UI/Preferences/BSStrategiesPreferencesViewController.swift) | Controllers table: Sonos rooms and enable toggles | `SonosRoomsController`, `SonosRoom` | Preferences window |
@@ -260,6 +260,7 @@ the player selection reads the resulting sources.
 |---|---|---|
 | Player selection or frontmost rules | `AppDelegate.m`, `NowPlayingCoordinator.swift` | `docs/nowplaying-target-resolver.md`, selection tests |
 | Command routing or capabilities | `CommandRouter.swift`, `BSActiveTab.m` | `docs/nowplaying-target-resolver.md`, `CommandRouterTests` |
+| Browser player metadata or system matching | `BrowserBridgeTabAdapter.swift`, `NowPlayingNativeTabAdapter.swift`, `BrowserTargetResolver.swift`, `NowPlayingBrowserTabs`, `NowPlayingCoordinator.swift`, `UserNotifications.swift` | `docs/nowplaying-target-resolver.md`, `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests`, `NowPlayingTests`, `NotificationArtworkTests` |
 | Browser bridge protocol/state | `SharedComponents/BrowserBridge/`, `BrowserBridgeService.swift`, `BrowserExtensions/nowplaying/` | `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests` |
 | XPC API or MediaRemote behavior | `SharedComponents/*Protocol.h`, `BeardedSpiceControllers/`, `NowPlayingXPCClient.swift`, `NowPlayingCoordinator.swift` | `docs/nowplaying-mediaremote-adapter.md`, `docs/nowplaying-controller-xpc.md`, `NowPlayingTests` |
 | Election/health/recovery | `ElectionController.swift`, `NowPlayingService.swift` | `docs/nowplaying-election-watchdog.md`, `NowPlayingTests` |
@@ -289,8 +290,10 @@ developer-facing version with update triggers.
 
 ## Known gaps
 
-- `BrowserTargetResolver` has unit tests but is not wired into the live
-  `CommandRouter` path yet. Do not describe it as the active selector.
+- `BrowserTargetResolver` has unit tests and is used by
+  `NowPlayingBrowserTabs` for System First metadata and artwork enrichment, but
+  it is not wired into the live `CommandRouter` path yet. Do not describe it as
+  the active selector.
 - The per-application native adapters were removed in Stage 5; native players
   come only from `NowPlayingNativeTabs`. Applications that do not register with
   MediaRemote are not exposed.

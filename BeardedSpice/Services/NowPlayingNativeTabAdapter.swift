@@ -26,8 +26,16 @@ final class NowPlayingNativeTabAdapter: TabAdapter {
 
     private let snapshotLock = NSLock()
     private var snapshot: Snapshot
+    private let artworkURLResolver: (NowPlayingClient) -> URL?
 
-    init(client: NowPlayingClient) {
+    init(
+        client: NowPlayingClient,
+        artworkURLResolver: @escaping (NowPlayingClient) -> URL? = { client in
+            NowPlayingCoordinator.cachedArtworkFileURL(for: client)
+                ?? NowPlayingCoordinator.artworkFileURL(for: client)
+        }
+    ) {
+        self.artworkURLResolver = artworkURLResolver
         self.snapshot = Self.makeSnapshot(client: client)
         super.init()
     }
@@ -103,6 +111,9 @@ final class NowPlayingNativeTabAdapter: TabAdapter {
         if let elapsed = client.elapsedTime, let duration = client.duration, duration > 0 {
             info[kBSTrackNameProgress] =
                 "\(Self.formatTime(elapsed)) / \(Self.formatTime(duration))"
+        }
+        if let artworkURL = artworkURLResolver(client) {
+            info[kBSTrackNameImage] = artworkURL.absoluteString
         }
         return BSTrack(info: info)
     }
@@ -243,6 +254,14 @@ final class NowPlayingNativeTabs: NSObject {
                 continue
             }
             bestByBundle[normalizedBundle] = client
+        }
+
+        // Warm the shared artwork cache only for playing native clients. The
+        // fetch is cached by the coordinator and never runs for every client
+        // in the snapshot. `tabs()` runs on the working queue, not the main
+        // thread; a failure leaves the notification image empty.
+        for client in bestByBundle.values where client.isPlaying {
+            _ = NowPlayingCoordinator.artworkFileURL(for: client)
         }
 
         cacheLock.lock()

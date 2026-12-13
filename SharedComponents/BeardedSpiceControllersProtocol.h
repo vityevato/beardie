@@ -31,6 +31,13 @@
 /// Returns a JSON-encoded `NowPlayingHealth` payload. Always returns data.
 - (void)getNowPlayingHealthWithCompletion:(void (^)(NSData * _Nonnull healthJSON))completion;
 
+/// Returns the artwork bytes for one fingerprint decoded from the last
+/// snapshot. The snapshot only contains the fingerprint, so artwork is
+/// fetched and cached on demand for the playing/selected client. Returns nil
+/// when the fingerprint is unknown or the artwork has been evicted.
+- (void)getNowPlayingArtworkWithFingerprint:(NSString *)fingerprint
+                                 completion:(void (^)(NSData * _Nullable artworkData))completion;
+
 /// Clears a stale MediaRemote election override and invalidates the cache.
 - (void)resetNowPlayingWithCompletion:(void (^)(BOOL success))completion;
 

@@ -6,6 +6,7 @@
 //
 
 import CocoaLumberjackSwift
+import CryptoKit
 import Foundation
 
 /// App-side facade for the Now Playing service in the XPC controller.
@@ -221,6 +222,74 @@ final class NowPlayingCoordinator: NSObject {
         }
     }
 
+    /// Returns a local file URL with the artwork bytes for one client.
+    ///
+    /// The snapshot usually carries an artwork fingerprint (and sometimes the
+    /// bytes); clients that only report a MIME type use a stable request key
+    /// and the XPC service fetches the image on demand. The shared
+    /// `NowPlayingArtworkStore` caches the result for both browser and native
+    /// adapters. Callers must use this only for the selected/playing client, not
+    /// for every client in a snapshot.
+    static func artworkFileURL(
+        for client: NowPlayingClient,
+        timeout: TimeInterval = 8
+    ) -> URL? {
+        guard isEnabled,
+              client.hasArtwork,
+              let fingerprint = client.artworkRequestIdentifier
+        else {
+            return nil
+        }
+        guard !Thread.isMainThread else {
+            DDLogError("NowPlaying artwork fetch requested on the main thread")
+            return nil
+        }
+
+        let store = NowPlayingArtworkStore.shared
+        if let cached = store.cachedFileURL(for: client) {
+            return cached
+        }
+
+        guard let xpcClient = currentClient() else {
+            return nil
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var data: Data?
+        xpcClient.fetchArtwork(fingerprint: fingerprint) { result in
+            if case .success(let artwork) = result {
+                data = artwork
+            }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + timeout) == .success,
+              let data,
+              !data.isEmpty,
+              let url = store.store(data: data, for: client)
+        else {
+            DDLogDebug(
+                "NowPlaying artwork: fingerprint=\(fingerprint.prefix(12)) unavailable"
+            )
+            return nil
+        }
+
+        DDLogDebug(
+            "NowPlaying artwork: fingerprint=\(fingerprint.prefix(12)) "
+                + "mime=\(client.artworkMimeType ?? "unknown") bytes=\(data.count) source=system"
+        )
+        return url
+    }
+
+    /// Returns the cached local artwork file URL without starting an XPC fetch.
+    /// Native adapters use this from `trackInfo()` so a notification never
+    /// blocks on artwork; the playing client is prefetched during tab refresh.
+    static func cachedArtworkFileURL(for client: NowPlayingClient) -> URL? {
+        guard isEnabled else {
+            return nil
+        }
+        return NowPlayingArtworkStore.shared.cachedFileURL(for: client)
+    }
+
     /// Sends a targeted command and waits for the XPC transaction. Returns
     /// `nil` when the service is unavailable or the transaction failed.
     static func sendCommand(
@@ -314,5 +383,142 @@ final class NowPlayingCoordinator: NSObject {
             score += 1
         }
         return score
+    }
+}
+
+/// Shared on-disk and in-memory cache for MediaRemote artwork. Browser and
+/// native adapters both resolve artwork through this single store.
+final class NowPlayingArtworkStore {
+
+    static let shared = NowPlayingArtworkStore()
+
+    private let lock = NSLock()
+    private let fileManager = FileManager.default
+    private var memory: [String: URL] = [:]
+    private var directoryOverride: URL?
+    private var directory: URL?
+
+    init(directory: URL? = nil) {
+        self.directoryOverride = directory
+    }
+
+    /// Returns an existing artwork file for the client without fetching.
+    func cachedFileURL(for client: NowPlayingClient) -> URL? {
+        guard let key = client.artworkRequestIdentifier else {
+            return nil
+        }
+
+        lock.lock()
+        let cached = memory[key]
+        lock.unlock()
+        if let cached, fileManager.fileExists(atPath: cached.path) {
+            return cached
+        }
+
+        guard let existing = fileURL(for: key, mimeType: client.artworkMimeType),
+              fileManager.fileExists(atPath: existing.path)
+        else {
+            return nil
+        }
+        lock.lock()
+        memory[key] = existing
+        lock.unlock()
+        return existing
+    }
+
+    /// Writes artwork bytes and returns the local file URL.
+    func store(data: Data, for client: NowPlayingClient) -> URL? {
+        guard !data.isEmpty, let key = client.artworkRequestIdentifier else {
+            return nil
+        }
+        guard let directory = cacheDirectory() else {
+            return nil
+        }
+        let url = directory
+            .appendingPathComponent(fileName(for: key))
+            .appendingPathExtension(fileExtension(for: client.artworkMimeType))
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            DDLogError("NowPlaying artwork write failed: \(error.localizedDescription)")
+            return nil
+        }
+        lock.lock()
+        memory[key] = url
+        lock.unlock()
+        return url
+    }
+
+    private func fileURL(for key: String, mimeType: String?) -> URL? {
+        guard let directory = cacheDirectory() else {
+            return nil
+        }
+        return directory
+            .appendingPathComponent(fileName(for: key))
+            .appendingPathExtension(fileExtension(for: mimeType))
+    }
+
+    private func cacheDirectory() -> URL? {
+        lock.lock()
+        if let directory {
+            lock.unlock()
+            return directory
+        }
+        if let directoryOverride {
+            directory = directoryOverride
+            lock.unlock()
+            return directoryOverride
+        }
+        lock.unlock()
+
+        do {
+            let base = try fileManager.url(
+                for: .cachesDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            )
+            let directory = base
+                .appendingPathComponent(BS_BUNDLE_ID)
+                .appendingPathComponent("nowplaying-artwork", isDirectory: true)
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            lock.lock()
+            self.directory = directory
+            lock.unlock()
+            return directory
+        } catch {
+            DDLogError("NowPlaying artwork cache unavailable: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// The artwork request identifier can contain bundle and MIME separators.
+    /// Hash it so it cannot create nested paths or collide with another key.
+    private func fileName(for key: String) -> String {
+        let digest = SHA256.hash(data: Data(key.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func fileExtension(for mimeType: String?) -> String {
+        switch mimeType?.lowercased() {
+        case "image/jpeg", "image/jpg":
+            return "jpg"
+        case "image/png":
+            return "png"
+        case "image/avif":
+            return "avif"
+        case "image/gif":
+            return "gif"
+        case "image/webp":
+            return "webp"
+        case "image/heic", "image/heif":
+            return "heic"
+        case "image/tiff":
+            return "tiff"
+        case "image/bmp":
+            return "bmp"
+        default:
+            return "img"
+        }
     }
 }
