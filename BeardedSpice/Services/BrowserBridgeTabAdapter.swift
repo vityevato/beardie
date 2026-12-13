@@ -176,27 +176,43 @@ final class BrowserBridgeTabAdapter: TabAdapter {
     }
 
     override func trackInfo() -> BSTrack! {
-        withSnapshot {
-            let metadata = Self.mergedMetadata(
-                tab: $0.tab,
-                systemClient: $0.systemClient,
-                systemArtworkURL: $0.systemArtworkURL
-            )
-            var info: [String: Any] = [
-                kBSTrackNameTrack: metadata.title ?? "",
-                kBSTrackNameArtist: metadata.artist ?? "",
-                kBSTrackNameAlbum: metadata.album ?? ""
-            ]
-            if let position = metadata.position,
-               let duration = metadata.duration {
-                info[kBSTrackNameProgress] =
-                    "\(Self.formatTime(position)) / \(Self.formatTime(duration))"
-            }
-            if let artwork = metadata.artworkURLs.first {
-                info[kBSTrackNameImage] = artwork
-            }
-            return BSTrack(info: info)
+        let current = withSnapshot { $0 }
+        // Paused browser tabs fetch the matched system artwork lazily here,
+        // off the main thread. Playing tabs are prefetched during the player
+        // list refresh. A missing/failed image leaves the page fallback.
+        let systemArtworkURL: URL?
+        if let client = current.systemClient {
+            systemArtworkURL = current.systemArtworkURL
+                ?? NowPlayingCoordinator.cachedArtworkFileURL(for: client)
+                ?? NowPlayingCoordinator.artworkFileURL(for: client)
+        } else {
+            systemArtworkURL = nil
         }
+
+        let metadata = Self.mergedMetadata(
+            tab: current.tab,
+            systemClient: current.systemClient,
+            systemArtworkURL: systemArtworkURL
+        )
+        DDLogDebug(
+            "BrowserBridgeTabAdapter: trackInfo \(current.instanceId)#\(current.tab.tabId) "
+                + "metadata=\(metadata.source.rawValue) artwork=\(metadata.artworkSource.rawValue) "
+                + "title=\(metadata.title ?? "none")"
+        )
+        var info: [String: Any] = [
+            kBSTrackNameTrack: metadata.title ?? "",
+            kBSTrackNameArtist: metadata.artist ?? "",
+            kBSTrackNameAlbum: metadata.album ?? ""
+        ]
+        if let position = metadata.position,
+           let duration = metadata.duration {
+            info[kBSTrackNameProgress] =
+                "\(Self.formatTime(position)) / \(Self.formatTime(duration))"
+        }
+        if let artwork = metadata.artworkURLs.first {
+            info[kBSTrackNameImage] = artwork
+        }
+        return BSTrack(info: info)
     }
 
     override func toggle() -> Bool {
@@ -456,18 +472,17 @@ final class BrowserBridgeTabAdapter: TabAdapter {
 
     /// Applies the System First precedence to one bridge tab.
     ///
-    /// A matched system client is used only when the bridge tab is playing.
-    /// Each field falls back to the page independently: a missing system
-    /// artist does not discard a system title. Progress uses the system pair
-    /// only when both elapsed time and duration are usable. System artwork wins
-    /// when a local file URL was fetched for the matched client; page artwork
-    /// is the fallback.
+    /// A matched system client is used regardless of playback state. Each field
+    /// falls back to the page independently: a missing system artist does not
+    /// discard a system title. Progress uses the system pair only when both
+    /// elapsed time and duration are usable. System artwork wins when a local
+    /// file URL was fetched for the matched client; page artwork is the fallback.
     static func mergedMetadata(
         tab: BrowserBridgeTab,
         systemClient: NowPlayingClient?,
         systemArtworkURL: URL? = nil
     ) -> BrowserTabMetadata {
-        let client = tab.playbackState?.lowercased() == "playing" ? systemClient : nil
+        let client = systemClient
 
         let title = mergedField(
             system: client?.title,
@@ -660,11 +675,18 @@ final class NowPlayingBrowserTabs: NSObject {
                     clients: clients,
                     now: now
                 )
-                // Artwork is fetched only for the matched playing client, never
-                // for every client in the snapshot. The coordinator caches the
-                // bytes in memory and in the app Caches directory.
-                let systemArtworkURL = systemClient.flatMap {
-                    $0.hasArtwork ? NowPlayingCoordinator.artworkFileURL(for: $0) : nil
+                // Playing tabs prefetch artwork during the list refresh. A
+                // paused tab uses only an already-cached file here; the
+                // adapter fetches its system artwork lazily in trackInfo().
+                let systemArtworkURL: URL?
+                if let systemClient, systemClient.hasArtwork {
+                    if tab.playbackState?.lowercased() == "playing" {
+                        systemArtworkURL = NowPlayingCoordinator.artworkFileURL(for: systemClient)
+                    } else {
+                        systemArtworkURL = NowPlayingCoordinator.cachedArtworkFileURL(for: systemClient)
+                    }
+                } else {
+                    systemArtworkURL = nil
                 }
                 let adapter: BrowserBridgeTabAdapter
                 if let existing = cache[key] {

@@ -512,7 +512,7 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(metadata.progressSource, .page)
     }
 
-    func testPausedTabUsesPageMetadataAndDoesNotMatchSystemClient() {
+    func testPausedTabMatchesPausedSystemClient() {
         let now = Date()
         let tab = makeTab(
             tabId: 7,
@@ -525,22 +525,120 @@ final class BrowserTargetResolverTests: XCTestCase {
         let client = makeClient(
             title: "System Title",
             artist: "System Artist",
-            bundleIdentifier: "com.google.Chrome"
+            bundleIdentifier: "com.google.Chrome",
+            isPlaying: false
         )
+
+        let match = BrowserTargetResolver.resolveClient(
+            instance: instance,
+            tab: tab,
+            clients: [client],
+            now: now
+        )
+        XCTAssertEqual(match?.title, "System Title")
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: match)
+        XCTAssertEqual(metadata.title, "System Title")
+        XCTAssertEqual(metadata.artist, "System Artist")
+        XCTAssertEqual(metadata.source, .system)
+    }
+
+    func testPausedTabWithNoSystemMatchUsesPageMetadata() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Page Title",
+            artist: "Page Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
 
         XCTAssertNil(
             BrowserTargetResolver.resolveClient(
                 instance: instance,
                 tab: tab,
-                clients: [client],
+                clients: [],
                 now: now
             )
         )
 
-        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: client)
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: nil)
         XCTAssertEqual(metadata.title, "Page Title")
         XCTAssertEqual(metadata.artist, "Page Artist")
         XCTAssertEqual(metadata.source, .page)
+    }
+
+    func testPausedTabWithAmbiguousSystemClientsUsesPageMetadata() {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Same Song",
+            artist: "Same Artist",
+            playbackState: "paused",
+            updatedAt: now
+        )
+        let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
+        let clients = [
+            makeClient(
+                title: "Same Song",
+                artist: "Same Artist",
+                bundleIdentifier: "com.google.Chrome",
+                isPlaying: false
+            ),
+            makeClient(
+                title: "Same Song",
+                artist: "Same Artist",
+                bundleIdentifier: "com.google.Chrome",
+                isPlaying: false
+            )
+        ]
+
+        XCTAssertNil(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: clients,
+                now: now
+            )
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(tab: tab, systemClient: nil)
+        XCTAssertEqual(metadata.title, "Same Song")
+        XCTAssertEqual(metadata.source, .page)
+    }
+
+    func testPausedTabWithinInstanceLifetimeMatches() {
+        let now = Date()
+        let oldTabDate = now.addingTimeInterval(-60)
+        let tab = makeTab(
+            tabId: 7,
+            mediaTitle: "Paused Song",
+            artist: "Artist",
+            playbackState: "paused",
+            updatedAt: oldTabDate
+        )
+        let instance = makeInstance(
+            bundleIdentifier: "com.google.Chrome",
+            tabs: [tab],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Paused Song",
+            artist: "Artist",
+            bundleIdentifier: "com.google.Chrome",
+            isPlaying: false
+        )
+
+        XCTAssertEqual(
+            BrowserTargetResolver.resolveClient(
+                instance: instance,
+                tab: tab,
+                clients: [client],
+                now: now
+            )?.title,
+            "Paused Song"
+        )
     }
 
     func testAmbiguousPlayingTabsUsePageMetadata() {
@@ -596,13 +694,13 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(metadata.progressSource, .page)
     }
 
-    func testPausedSystemClientIsNotMatched() {
+    func testPausedSystemClientMatchesWithDirectPairing() {
         let now = Date()
         let tab = makeTab(
             tabId: 7,
             mediaTitle: "Page Title",
             artist: "Page Artist",
-            playbackState: "playing",
+            playbackState: "paused",
             updatedAt: now
         )
         let instance = makeInstance(bundleIdentifier: "com.google.Chrome", tabs: [tab], updatedAt: now)
@@ -613,13 +711,14 @@ final class BrowserTargetResolverTests: XCTestCase {
             isPlaying: false
         )
 
-        XCTAssertNil(
+        XCTAssertEqual(
             BrowserTargetResolver.resolveClient(
                 instance: instance,
                 tab: tab,
                 clients: [client],
                 now: now
-            )
+            )?.title,
+            "System Title"
         )
     }
 
@@ -734,7 +833,7 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(info.progress, "0:30 / 3:30")
     }
 
-    func testSystemArtworkWinsForPlayingTabAndFallsBackWhenPaused() throws {
+    func testSystemArtworkWinsForPlayingAndPausedTabs() throws {
         let now = Date()
         let pageArtwork = "https://example.com/page-cover.jpg"
         let systemArtwork = URL(string: "file:///Users/test/nowplaying-artwork/cover.avif")!
@@ -787,8 +886,54 @@ final class BrowserTargetResolverTests: XCTestCase {
             systemClient: client,
             systemArtworkURL: systemArtwork
         )
-        XCTAssertEqual(paused.artworkSource, .page)
-        XCTAssertEqual(paused.artworkURLs, [pageArtwork])
+        XCTAssertEqual(paused.artworkSource, .system)
+        XCTAssertEqual(paused.artworkURLs, [systemArtwork.absoluteString])
+        XCTAssertEqual(paused.title, "Law of Nature")
+        XCTAssertEqual(paused.artist, "Taeko Ohnuki")
+        XCTAssertEqual(paused.album, "Sunshower")
+        XCTAssertEqual(paused.source, .system)
+
+        let pausedAdapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: pausedTab,
+            systemClient: client,
+            systemArtworkURL: systemArtwork
+        )
+        let pausedTrack = try XCTUnwrap(pausedAdapter.trackInfo())
+        XCTAssertEqual(pausedTrack.track, "Law of Nature")
+        XCTAssertEqual(pausedTrack.artist, "Taeko Ohnuki")
+        XCTAssertEqual(pausedTrack.album, "Sunshower")
+        XCTAssertEqual((pausedTrack.image as? URL)?.absoluteString, systemArtwork.absoluteString)
+    }
+
+    func testPausedTabWithoutSystemArtworkUsesPageArtwork() {
+        let now = Date()
+        let pageArtwork = "https://example.com/page-cover.jpg"
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            playbackState: "paused",
+            artworkURLs: [pageArtwork],
+            updatedAt: now
+        )
+        let client = makeClient(
+            title: "Law of Nature",
+            artist: "Taeko Ohnuki",
+            bundleIdentifier: "com.apple.Safari",
+            isPlaying: false,
+            artworkMimeType: "image/avif",
+            artworkFingerprint: "fingerprint"
+        )
+
+        let metadata = BrowserBridgeTabAdapter.mergedMetadata(
+            tab: tab,
+            systemClient: client,
+            systemArtworkURL: nil
+        )
+        XCTAssertEqual(metadata.source, .system)
+        XCTAssertEqual(metadata.artworkSource, .page)
+        XCTAssertEqual(metadata.artworkURLs, [pageArtwork])
     }
 
     func testSystemArtworkFallsBackToPageWhenFileIsMissing() {

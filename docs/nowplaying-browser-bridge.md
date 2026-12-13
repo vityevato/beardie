@@ -212,13 +212,13 @@ No page without a media element or Media Session metadata is exposed, so the
 
 The app-side System First merge is described in
 [Now Playing target resolver and player sources](nowplaying-target-resolver.md#system-first-browser-metadata).
-Page metadata remains the fallback when the tab is paused or the system match is
-absent or ambiguous.
+Page metadata remains the fallback when the system match is absent or
+ambiguous, or for fields the system client does not provide.
 
 ## Artwork precedence and notification covers
 
-For a playing browser tab with a matched MediaRemote client, the app fetches the
-system artwork file on demand from the XPC service and prefers it in
+For a browser tab with a matched MediaRemote client, playing or paused, the app
+fetches the system artwork file on demand from the XPC service and prefers it in
 `BrowserBridgeTabAdapter.trackInfo()`. Page `artworkURLs.first` is the fallback.
 The snapshot carries only artwork fingerprints/MIME types; the app caches the
 fetched bytes in its Caches directory and in memory, and only requests artwork
@@ -374,16 +374,15 @@ for each dev session.
   command-router skip fallbacks, `isActive`/`configure` encoding and diagnostic
   parsing.
 - System First metadata and artwork (2026-12-13): clean Debug build of
-  `Beardie`; `BeardieTests` 73/73 (59 baseline + 9 Phase 1 + 5 Phase 2). The
+  `Beardie`; `BeardieTests` 80/80 (59 baseline + 9 Phase 1 + 12 Phase 2). The
   MAIN-world metadata publisher and isolated-world listener pass `node --check`.
   Chrome E2E was not run because no Chromium build is installed in this
   environment. Safari E2E with the Koel page verified
   `metadata=system ... artwork=system`, fetched 1,003,430 bytes of
   `image/tiff` system artwork on demand and converted it to JPEG for the
   notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
-  `UNErrorDomain` 101. After pause the same tab reported
-  `metadata=page ... artwork=page` and remained in the player list; resume
-  restored the system state.
+  `UNErrorDomain` 101. Paused System First matching is covered by unit tests;
+  live paused verification is pending the user shortcut on the current build.
 
 ## Known limitations
 

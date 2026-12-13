@@ -91,7 +91,7 @@ Added to `BeardedSpiceControllersProtocol`:
 
 The snapshot read no longer passes `--no-artwork`. Bytes are decoded into the
 XPC service's LRU artwork cache (capacity 16) while parsing; the app fetches
-only the matched playing client's image through the artwork method. `clients`
+only the matched client's image through the artwork method, playing or paused. `clients`
 can omit bytes for some WebKit clients while still reporting the artwork MIME
 type; in that case the service fetches the image with
 `get --bundle-id=<effective bundle>` on demand and caches it under the requested
@@ -199,7 +199,7 @@ compatibility fallbacks for macOS 13–26.
   single-client artwork fallback payload, snapshot TTL, command lookup by
   reported name and invalid JSON; `NotificationArtworkTests` covers
   AVIF-to-JPEG conversion; `CommandRouterTests` covers the transport matrix and
-  capability gating. The suite currently has 76 tests.
+  capability gating. The suite currently has 80 tests.
 - The shared app-side `NowPlayingArtworkStore` is used by both
   `BrowserBridgeTabAdapter` and `NowPlayingNativeTabAdapter`; native playing
   clients are prefetched during tab refresh and a selected paused client fetches
@@ -224,7 +224,7 @@ Stage 4 additions:
 
 - `clients` can report an artwork MIME type without the bytes for some WebKit
   clients. The XPC service then runs `get --bundle-id=<effective bundle>` once
-  on demand for the matched playing client. This is still one Perl process per
+  on demand for the matched client, playing or paused. This is still one Perl process per
   artwork fetch, cached in memory and in the app Caches directory.
 - The current snapshot method spawns one Perl process per read; the 1-second
   cache keeps usage cheap, but a streaming adapter is a possible later

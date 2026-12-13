@@ -33,14 +33,18 @@ struct BrowserResolvedTarget: Equatable {
 ///   when two candidates are too close.
 ///
 /// The same scoring is used in the reverse direction by `resolveClient`, which
-/// matches a playing bridge tab to a playing MediaRemote client so the bridge
-/// adapter can prefer system metadata. Neither direction chooses the current
-/// player or overrides `BSActiveTab`.
+/// matches a bridge tab to a MediaRemote client regardless of playback state,
+/// so the bridge adapter can prefer system metadata and artwork. Neither
+/// direction chooses the current player or overrides `BSActiveTab`.
 enum BrowserTargetResolver {
 
     static let minimumScore: Double = 45
     static let minimumMargin: Double = 8
     static let maximumDataAge: TimeInterval = 15
+    /// The bridge adapter keeps an instance for 120 seconds. Paused media does
+    /// not emit freshness events, so paused tabs and clients use that lifetime
+    /// instead of the 15-second playing-data freshness gate.
+    static let maximumPausedDataAge: TimeInterval = 120
 
     /// Resolves a bridge tab for a player that was already selected by the
     /// app-level player selection. `isPlaying` is not a filter here: a paused
@@ -95,44 +99,47 @@ enum BrowserTargetResolver {
         return best
     }
 
-    /// Resolves the playing MediaRemote client that belongs to one playing
-    /// bridge tab. This is the reverse of `resolve` and is used for System
-    /// First metadata: the matched client's title, artist and album take
-    /// precedence over the page metadata.
+    /// Resolves the MediaRemote client that belongs to one bridge tab,
+    /// regardless of playback state. This is the reverse of `resolve` and is
+    /// used for System First metadata and artwork: the matched client's fields
+    /// take precedence over the page metadata and page artwork.
     ///
-    /// The bridge tab and the client must both be playing and their browser
-    /// bundles must match. When the browser instance has exactly one playing
-    /// media tab and exactly one playing matching client, the pair is accepted
-    /// directly. This covers Safari, where the content script only sees the
-    /// document title and the system title cannot be matched by text. In every
-    /// other case the shared scoring is applied from tab to client, and an
-    /// ambiguous or low-confidence result returns `nil`.
+    /// The bridge tab and the client do not need to be playing. Playback state
+    /// only contributes to the score as a tiebreaker. When the browser instance
+    /// has exactly one media tab and exactly one matching client, the pair is
+    /// accepted directly. This covers Safari, where the content script only
+    /// sees the document title and the system title cannot be matched by text.
+    /// In every other case the shared scoring is applied from tab to client, and
+    /// an ambiguous or low-confidence result returns `nil`. Paused tabs and
+    /// paused clients use the bridge instance lifetime (120 seconds) rather than
+    /// the 15-second playing-data freshness gate.
     static func resolveClient(
         instance: BrowserBridgeInstance,
         tab: BrowserBridgeTab,
         clients: [NowPlayingClient],
         now: Date = Date()
     ) -> NowPlayingClient? {
-        guard isFresh(instance.lastUpdatedAt, now: now),
-              isFresh(tab.updatedAt, now: now),
-              isPlaying(tab),
+        guard isFresh(instance.lastUpdatedAt, now: now, maxAge: maximumPausedDataAge),
+              isFresh(tab.updatedAt, now: now, maxAge: tabFreshness(for: tab)),
               normalizedText(tab.mediaTitle) != nil
         else {
             return nil
         }
 
         let candidates = clients.filter {
-            $0.isPlaying && bundleMatches($0, instance)
+            ($0.isPlaying || $0.hasTrackMetadata || $0.hasArtwork)
+                && bundleMatches($0, instance)
         }
         guard !candidates.isEmpty else {
             return nil
         }
 
-        let playingTabs = instance.tabs.filter {
-            isPlaying($0) && isFresh($0.updatedAt, now: now)
+        let mediaTabs = instance.tabs.filter {
+            normalizedText($0.mediaTitle) != nil
+                && isFresh($0.updatedAt, now: now, maxAge: tabFreshness(for: $0))
         }
-        if playingTabs.count == 1,
-           playingTabs[0].tabId == tab.tabId,
+        if mediaTabs.count == 1,
+           mediaTabs[0].tabId == tab.tabId,
            candidates.count == 1 {
             return candidates[0]
         }
@@ -161,10 +168,10 @@ enum BrowserTargetResolver {
             return nil
         }
 
-        // The same client must identify this tab among all playing tabs in the
+        // The same client must identify this tab among all media tabs in the
         // instance. Two tabs with identical metadata are ambiguous even when
-        // only one client is playing, so this direction fails closed too.
-        let scoredTabs = playingTabs.compactMap { candidate -> (tabId: Int, score: Double)? in
+        // only one client is present, so this direction fails closed too.
+        let scoredTabs = mediaTabs.compactMap { candidate -> (tabId: Int, score: Double)? in
             guard let score = matchScore(client: best.client, tab: candidate, now: now) else {
                 return nil
             }
@@ -186,6 +193,10 @@ enum BrowserTargetResolver {
             return nil
         }
         return best.client
+    }
+
+    private static func tabFreshness(for tab: BrowserBridgeTab) -> TimeInterval {
+        isPlaying(tab) ? maximumDataAge : maximumPausedDataAge
     }
 
     // MARK: - Scoring
@@ -218,7 +229,7 @@ enum BrowserTargetResolver {
         tab: BrowserBridgeTab,
         now: Date
     ) -> Double? {
-        guard isFresh(tab.updatedAt, now: now) else {
+        guard isFresh(tab.updatedAt, now: now, maxAge: tabFreshness(for: tab)) else {
             return nil
         }
         guard
@@ -357,9 +368,13 @@ enum BrowserTargetResolver {
         return bundle
     }
 
-    private static func isFresh(_ date: Date, now: Date) -> Bool {
+    private static func isFresh(
+        _ date: Date,
+        now: Date,
+        maxAge: TimeInterval = maximumDataAge
+    ) -> Bool {
         let age = now.timeIntervalSince(date)
-        return age >= -2 && age <= maximumDataAge
+        return age >= -2 && age <= maxAge
     }
 
     private static func normalizedText(_ value: String?) -> String? {
