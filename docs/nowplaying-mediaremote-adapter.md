@@ -1,6 +1,7 @@
 # Now Playing: MediaRemote adapter inside the XPC controller (Stage 1)
 
-- Date: 2026-11-28; artwork fetch update: 2026-12-13.
+- Date: 2026-11-28; artwork fetch update: 2026-12-13; command options and
+  preferred intervals update: 2026-12-13.
 - Stage: 1 of the `beardie-nowplaying-transition-plan`.
 - Scope: vendor the MediaRemote adapter, build it as a private framework, and
   expose read-only Now Playing data through the XPC controller. Commands, the
@@ -73,7 +74,7 @@ Added to `BeardedSpiceControllersProtocol`:
 
 | Method | Payload |
 |---|---|
-| `getNowPlayingSnapshotWithCompletion:` | JSON `NowPlayingSnapshot` or nil |
+| `getNowPlayingSnapshotWithForce:completion:` | JSON `NowPlayingSnapshot` or nil; `force` bypasses the one-second service cache |
 | `getNowPlayingHealthWithCompletion:` | JSON `NowPlayingHealth`, always returned |
 | `getNowPlayingArtworkWithFingerprint:completion:` | artwork `NSData` or nil |
 | `resetNowPlayingWithCompletion:` | `BOOL` success; refreshes capabilities first |
@@ -85,9 +86,17 @@ Added to `BeardedSpiceControllersProtocol`:
 - stable `sourceIdentifier` (normalized bundle + PID);
 - own bundle, parent bundle, PID, display name;
 - title/artist/album, playback state, rate, duration, elapsed time;
-- supported commands with enabled flags;
+- supported commands with enabled flags and the raw command info `options`
+  dictionary;
+- preferred skip intervals in seconds from
+  `kMRMediaRemoteCommandInfoPreferredIntervalsKey`;
 - artwork MIME type and a SHA-256 fingerprint when the adapter returns bytes.
   The snapshot never embeds the artwork bytes.
+
+`CommandRouter` requests forced snapshots immediately before and after browser
+system commands. It needs the current browser client, not the one-second cache,
+to detect a MediaRemote tab switch and to verify that a targeted toggle/pause
+actually changed the selected tab.
 
 The snapshot read no longer passes `--no-artwork`. Bytes are decoded into the
 XPC service's LRU artwork cache (capacity 16) while parsing; the app fetches
@@ -101,6 +110,19 @@ clients.
 `MediaRemoteAdapterRunner` drains stdout and stderr concurrently while the Perl
 process runs. Large base64 artwork can exceed the OS pipe buffer; reading only
 after termination would deadlock the child and time out every snapshot.
+
+Command info `options` are parsed without narrowing them to a fixed schema. The
+adapter reports the dictionary verbatim, so it can contain booleans, numbers,
+strings, arrays and nested dictionaries. `NowPlayingCommand` keeps that payload
+(`NowPlayingCommandOptionValue`) and exposes `preferredIntervals` /
+`preferredInterval` for the skip command's
+`kMRMediaRemoteCommandInfoPreferredIntervalsKey`. Current clients report the key
+on `SkipForward` / `SkipBackward` as an array of seconds, for example
+`{"kMRMediaRemoteCommandInfoPreferredIntervalsKey": [30]}`; the parser also
+accepts a bare number and a dictionary keyed by command name or identifier.
+`CommandRouter` uses the interval for the page seek fallback when a targeted
+skip cannot run; without a reported interval the page fallback keeps the
+15-second default.
 
 `get`/`clients` normalization rules:
 
@@ -133,10 +155,12 @@ setOverriddenNowPlayingApplication(bundle)
 The XPC service serializes transactions, gates them on `capabilities`, and runs
 a `reset` after a failed or killed helper. `pauseOthers` sends `kMRPause` to
 every playing client except the selected one, one transaction per client. The
-app-side `CommandRouter` uses this only for native players that have a matching
-Now Playing client and report the command as supported. Volume stays on the
-existing adapter protocol because MediaRemote has no per-application volume
-command.
+app-side `CommandRouter` uses targeted transactions for matched browser tabs and
+native players, trying the system client before the bridge page fallback. The
+automatic pause-all pauses other playing clients one transaction at a time and
+also covers unmatched browser tabs through the bridge and Sonos through its
+adapter. Volume stays on the existing adapter protocol because MediaRemote has
+no per-application volume command.
 
 ## Health gate
 
@@ -197,9 +221,11 @@ compatibility fallbacks for macOS 13–26.
 - Unit tests: `NowPlayingTests` covers JSON parsing, Safari parent-bundle
   normalization, metadata-less clients, artwork fingerprint/cache, the
   single-client artwork fallback payload, snapshot TTL, command lookup by
-  reported name and invalid JSON; `NotificationArtworkTests` covers
-  AVIF-to-JPEG conversion; `CommandRouterTests` covers the transport matrix and
-  capability gating. The suite currently has 80 tests.
+  reported name, command options and preferred intervals, and invalid JSON;
+  `NotificationArtworkTests` covers AVIF-to-JPEG conversion;
+  `CommandRouterTests` covers the transport matrix, System First page fallback,
+  preferred-interval page offsets, command-time live-client validation and
+  automatic pause-all. The suite currently has 116 tests.
 - The shared app-side `NowPlayingArtworkStore` is used by both
   `BrowserBridgeTabAdapter` and `NowPlayingNativeTabAdapter`; native playing
   clients are prefetched during tab refresh and a selected paused client fetches
@@ -232,8 +258,13 @@ Stage 4 additions:
 - Notification artwork is flattened to a single JPEG frame; animated covers are
   not preserved. This is intentional for `UNNotificationAttachment` support.
 - Targeted commands are limited to commands MediaRemote exposes: play, pause,
-  toggle, next, previous and like. Volume and site-specific actions stay on the
-  adapter protocols.
+  toggle, next, previous, skip and like. Volume and site-specific actions stay
+  on the adapter protocols.
+- The vendored `transaction` command can send a command number but not a
+  payload. `SeekToPlaybackPosition` requires a playback position, so a client
+  whose only seek command is `SeekToPlaybackPosition` uses the page seek
+  fallback. Clients that expose `SkipForward` / `SkipBackward` (with their
+  preferred intervals) are handled entirely by MediaRemote.
 - MediaRemote command numbers differ between releases. The router prefers the
   identifier reported by the client (for example `LikeTrack` is 21 on macOS
   27.2.1, not the legacy 0x6A).

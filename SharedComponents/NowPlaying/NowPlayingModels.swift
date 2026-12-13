@@ -7,11 +7,139 @@
 
 import Foundation
 
+/// A JSON value from the MediaRemote command info `options` dictionary.
+///
+/// The adapter copies the command info options verbatim. The dictionary is not
+/// validated upstream and may contain booleans, numbers, strings, arrays and
+/// nested dictionaries, so the model keeps every JSON shape instead of
+/// narrowing the payload to the keys the app currently reads.
+enum NowPlayingCommandOptionValue: Codable, Equatable {
+    case number(Double)
+    case bool(Bool)
+    case string(String)
+    case object([String: NowPlayingCommandOptionValue])
+    case array([NowPlayingCommandOptionValue])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([String: NowPlayingCommandOptionValue].self) {
+            self = .object(value)
+        } else if let value = try? container.decode([NowPlayingCommandOptionValue].self) {
+            self = .array(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported MediaRemote command option value"
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .number(let value):
+            try container.encode(value)
+        case .bool(let value):
+            try container.encode(value)
+        case .string(let value):
+            try container.encode(value)
+        case .object(let value):
+            try container.encode(value)
+        case .array(let value):
+            try container.encode(value)
+        }
+    }
+
+    var numberValue: Double? {
+        switch self {
+        case .number(let value):
+            return value
+        case .string(let value):
+            return Double(value)
+        case .array(let values):
+            return values.compactMap(\.numberValue).first
+        case .object(let values):
+            return values.values.compactMap(\.numberValue).first
+        case .bool:
+            return nil
+        }
+    }
+}
+
 /// A command reported by MediaRemote for a now playing client.
 struct NowPlayingCommand: Codable, Equatable {
     let identifier: Int
     let name: String?
     let enabled: Bool
+    /// Raw `kMRMediaRemoteCommandInfoOptions` payload reported by MediaRemote.
+    let options: [String: NowPlayingCommandOptionValue]?
+
+    init(
+        identifier: Int,
+        name: String?,
+        enabled: Bool,
+        options: [String: NowPlayingCommandOptionValue]? = nil
+    ) {
+        self.identifier = identifier
+        self.name = name
+        self.enabled = enabled
+        self.options = options
+    }
+
+    /// Preferred intervals in seconds reported in this command's options.
+    ///
+    /// MediaRemote clients report the interval on the skip command itself, for
+    /// example `SkipForward` with
+    /// `kMRMediaRemoteCommandInfoPreferredIntervalsKey = (30)`. Some clients
+    /// report the same key as a bare number or as a dictionary keyed by command
+    /// name, so every shape is accepted. Order is preserved when the payload is
+    /// an array.
+    var preferredIntervals: [Double] {
+        guard let options, !options.isEmpty else {
+            return []
+        }
+        var intervals: [Double] = []
+        for (key, value) in options where Self.isPreferredIntervalKey(key) {
+            intervals.append(contentsOf: Self.intervalValues(in: value))
+        }
+        return intervals
+    }
+
+    /// The first preferred interval, if the client reported one.
+    var preferredInterval: Double? {
+        preferredIntervals.first
+    }
+
+    private static func isPreferredIntervalKey(_ key: String) -> Bool {
+        let normalized = key
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber }
+        return normalized.hasSuffix("preferredinterval")
+            || normalized.hasSuffix("preferredintervals")
+            || normalized.hasSuffix("preferredintervalskey")
+    }
+
+    private static func intervalValues(in value: NowPlayingCommandOptionValue) -> [Double] {
+        switch value {
+        case .number(let number):
+            return [number]
+        case .string(let string):
+            return Double(string).map { [$0] } ?? []
+        case .array(let values):
+            return values.flatMap { intervalValues(in: $0) }
+        case .object(let values):
+            // A dictionary keyed by command name or command identifier.
+            return values.values.flatMap { intervalValues(in: $0) }
+        case .bool:
+            return []
+        }
+    }
 }
 
 /// A single MediaRemote client, normalized for use by the app and the XPC service.
@@ -96,6 +224,54 @@ struct NowPlayingClient: Codable, Equatable {
         return supportedCommands.contains {
             $0.identifier == identifier && $0.enabled
         }
+    }
+
+    /// Returns the enabled command with the given reported name.
+    func enabledCommand(named name: String) -> NowPlayingCommand? {
+        supportedCommands.first {
+            $0.enabled && $0.name?.caseInsensitiveCompare(name) == .orderedSame
+        }
+    }
+
+    /// Preferred skip interval reported for the next/previous direction.
+    ///
+    /// The client reports the interval on the seek command it exposes:
+    /// `SkipForward`/`SkipBackward` usually carry
+    /// `kMRMediaRemoteCommandInfoPreferredIntervalsKey`. Fixed fifteen-second
+    /// commands imply 15 seconds; `SeekToPlaybackPosition` is checked last and
+    /// normally has no interval. `nil` means the client reported no interval
+    /// and the page fallback should use its existing 15-second default.
+    func preferredSeekInterval(forward: Bool) -> Double? {
+        let names = forward
+            ? ["SkipForward", "SkipForward15Seconds", "SkipFifteenSeconds"]
+            : ["SkipBackward", "SkipBackward15Seconds", "GoBackFifteenSeconds"]
+        let identifiers = forward ? [17, 13] : [18, 12]
+
+        for name in names {
+            if let command = enabledCommand(named: name) {
+                if let interval = command.preferredInterval {
+                    return interval
+                }
+                if name.hasSuffix("FifteenSeconds") {
+                    return 15
+                }
+            }
+        }
+        for identifier in identifiers {
+            if let command = supportedCommands.first(where: { $0.enabled && $0.identifier == identifier }),
+               let interval = command.preferredInterval {
+                return interval
+            }
+            if let command = supportedCommands.first(where: { $0.enabled && $0.identifier == identifier }),
+               command.name == nil {
+                return 15
+            }
+        }
+        if let seek = enabledCommand(named: "SeekToPlaybackPosition"),
+           let interval = seek.preferredInterval {
+            return interval
+        }
+        return nil
     }
 }
 

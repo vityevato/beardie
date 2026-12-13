@@ -19,8 +19,8 @@ enum BrowserMetadataOrigin: String {
 
 /// Metadata for one browser player after applying System First precedence.
 ///
-/// The System First rule applies only to a playing bridge tab with a
-/// confidently matched playing MediaRemote client. System title, artist and
+/// The System First rule applies to any bridge tab with a confidently matched
+/// MediaRemote client, regardless of playback state. System title, artist and
 /// album win per field; page values fill missing fields. System progress wins
 /// when both elapsed time and duration are usable. System artwork wins when a
 /// local file URL is available for the matched client; page artwork is the
@@ -55,6 +55,7 @@ struct BrowserTabMetadata: Equatable {
 final class BrowserBridgeTabAdapter: TabAdapter {
 
     private struct Snapshot {
+        let instance: BrowserBridgeInstance
         let instanceId: String
         let browserBundleIdentifier: String
         let browserDisplayName: String
@@ -603,6 +604,30 @@ final class BrowserBridgeTabAdapter: TabAdapter {
         withSnapshot { $0.browserBundleIdentifier }
     }
 
+    /// The confidently matched system client for this tab, if any.
+    ///
+    /// The match is produced by `BrowserTargetResolver.resolveClient` during
+    /// the player refresh and is valid for any playback state. Command routing
+    /// targets this client first; the bridge page command is only a fallback.
+    var systemClient: NowPlayingClient? {
+        withSnapshot { $0.systemClient }
+    }
+
+    /// Cached bridge instance/tab used as a fallback when the live bridge
+    /// instance is unavailable during command-time validation.
+    var bridgeInstanceSnapshot: BrowserBridgeInstance {
+        withSnapshot { $0.instance }
+    }
+
+    var bridgeTabSnapshot: BrowserBridgeTab {
+        withSnapshot { $0.tab }
+    }
+
+    /// Stable identity used in command validation logs and results.
+    var bridgeIdentityKey: String {
+        "\(bridgeInstanceId)#\(bridgeTabId)"
+    }
+
     static func pruneRaisedTabs(keeping keys: Set<String>) {
         stateLock.lock()
         raisedKeys.formIntersection(keys)
@@ -629,6 +654,7 @@ final class BrowserBridgeTabAdapter: TabAdapter {
             .flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
             ?? instance.browser
         return Snapshot(
+            instance: instance,
             instanceId: instance.instanceId,
             browserBundleIdentifier: bundleIdentifier,
             browserDisplayName: displayName,

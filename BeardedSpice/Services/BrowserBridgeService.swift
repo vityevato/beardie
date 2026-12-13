@@ -130,14 +130,6 @@ final class BrowserBridgeService: NSObject {
         }
     }
 
-    /// Number of tabs with media in one browser instance. A browser-wide
-    /// MediaRemote fallback is only safe when the browser has one media tab.
-    func mediaTabCount(instanceId: String) -> Int {
-        queue.sync {
-            instances[instanceId]?.tabs.filter { $0.mediaTitle != nil }.count ?? 0
-        }
-    }
-
     /// Asks every active instance for a fresh tab snapshot and waits briefly
     /// for the state messages. State is otherwise event-driven; this is used
     /// when the user opens the status menu and needs a current list.
@@ -256,11 +248,15 @@ final class BrowserBridgeService: NSObject {
 
     /// Sends a media command to the content script of one tab. Supported
     /// commands are `play`, `pause`, `toggle`, `next`, `previous` and `seek`.
+    /// `offset` is the preferred skip interval in seconds for the page-level
+    /// next/previous seek fallback; the content script keeps its own 15-second
+    /// default when it is absent.
     func sendCommand(
         instanceId: String,
         tabId: Int,
         command: String,
         position: Double? = nil,
+        offset: Double? = nil,
         completion: @escaping (Bool) -> Void
     ) {
         sendTabCommand(
@@ -270,7 +266,8 @@ final class BrowserBridgeService: NSObject {
                     requestId: requestId,
                     tabId: tabId,
                     command: command,
-                    position: position
+                    position: position,
+                    offset: offset
                 )
             },
             completion: completion

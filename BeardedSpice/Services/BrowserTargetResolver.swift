@@ -17,6 +17,12 @@ struct BrowserResolvedTarget: Equatable {
     let title: String?
     let artist: String?
     let score: Double
+
+    /// Stable identity used to compare the selected bridge tab with the tab
+    /// MediaRemote currently exposes.
+    var identityKey: String {
+        "\(instanceId)#\(tabId)"
+    }
 }
 
 /// Matches a MediaRemote Now Playing client to a tab reported by the new

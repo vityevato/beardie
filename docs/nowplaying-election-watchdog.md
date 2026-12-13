@@ -44,6 +44,9 @@ it. Stage 4 therefore keeps it for one command only.
   helper;
 - `pauseOthers` is a series of independent transactions, one `kMRPause` per
   playing client, so no single long-lived override covers the whole series.
+  Automatic pause-all uses the same transaction path for every other playing
+  MediaRemote client (the MediaRemote-only `pauseOthers` debug command remains
+  available with its original semantics).
 
 The app never calls the override setters. It only asks the XPC service to run a
 transaction and receives a JSON `NowPlayingCommandResult`.

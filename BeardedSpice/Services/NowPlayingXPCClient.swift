@@ -34,13 +34,16 @@ final class NowPlayingXPCClient {
         connection.remoteObjectProxy as? BeardedSpiceControllersProtocol
     }
 
-    func fetchSnapshot(completion: @escaping (Result<NowPlayingSnapshot, Error>) -> Void) {
+    func fetchSnapshot(
+        force: Bool = false,
+        completion: @escaping (Result<NowPlayingSnapshot, Error>) -> Void
+    ) {
         guard let proxy else {
             completion(.failure(NowPlayingXPCError.proxyUnavailable))
             return
         }
 
-        proxy.getNowPlayingSnapshot { data in
+        proxy.getNowPlayingSnapshot(withForce: force) { data in
             guard
                 let data,
                 let snapshot = try? JSONDecoder().decode(NowPlayingSnapshot.self, from: data)

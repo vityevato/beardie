@@ -3,6 +3,7 @@
 - Date: 2026-11-28.
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
   2026-12-10; System First metadata update: 2026-12-13; System First artwork
+  update: 2026-12-13; System First commands and preferred-interval page seek
   update: 2026-12-13.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
@@ -136,13 +137,19 @@ Server to client:
   `next`/`previous` go through a MAIN-world Media Session shim
   (`shared/mediasession-main.js`) that wraps the page's
   `navigator.mediaSession.setActionHandler`; the isolated content script and the
-  shim exchange DOM CustomEvents. The same shim publishes Media Session
-  metadata to the isolated world through `window.postMessage` (see
+  shim exchange DOM CustomEvents. `play`/`pause`/`toggle` first use the
+  MAIN-world audio command channel so detached media elements and Web Audio
+  sources are controlled too (see
+  [MAIN-world audio command channel](#main-world-audio-command-channel)). The
+  same shim publishes Media Session metadata to the isolated world through
+  `window.postMessage` (see
   [Page metadata and the Safari MAIN-world bridge](#page-metadata-and-the-safari-main-world-bridge)).
-  If the page has no handler but has an
-  audio/video element, the content script seeks that element by 15 seconds. A
-  browser-wide MediaRemote fallback is skipped when the browser has more than
-  one media tab.
+  `command` may carry `offset`, the system client's preferred skip interval in
+  seconds. If the page has no `nexttrack`/`previoustrack` handler, the content
+  script tries the `seekforward`/`seekbackward` handler with that offset, then
+  seeks the audio/video element (offset, otherwise the existing 15 seconds).
+  The page command is a fallback only: the app targets the matched MediaRemote
+  client first and never uses a browser-wide MediaRemote fallback.
 
 Timestamps in tab state are JavaScript epoch milliseconds; the Swift decoder
 uses `.millisecondsSince1970`.
@@ -181,13 +188,42 @@ same window with `window.postMessage`:
 {
   source: "beardie-nowplaying",
   type: "mediaSessionMetadata",
-  metadata: { title, artist, album, artworkURLs }
+  metadata: {
+    title,
+    artist,
+    album,
+    artworkURLs,
+    playbackState: "playing" | "paused" | "none" | null
+  }
 }
 ```
 
 The content script prefers this message, then direct
 `navigator.mediaSession.metadata`, then `document.title`. Each field falls back
 independently, so a missing system artist does not discard a page title.
+
+`playbackState` is now bridged for the same reason: Safari's isolated content
+script does not see the page's Media Session state. The shim reads
+`navigator.mediaSession.playbackState`; the signature and poll include it.
+When the content script has no usable `<audio>/<video>` element, it uses this
+bridged state instead of the isolated world's `navigator.mediaSession`; an
+explicit bridged `playing` also wins over a stale paused element. When an
+element is available, the element's `paused`/`ended` state remains the normal
+path after the viability guard.
+
+The MAIN shim also tracks actual audio activity at document start:
+
+- wraps `HTMLMediaElement.prototype.play`/`pause` and attaches
+  `playing`/`pause`/`ended`/`emptied` listeners, so detached `new Audio()`
+  elements are visible even when they are not in the document;
+- wraps `AudioContext.prototype.createBufferSource` and tracks active
+  `AudioBufferSourceNode.start`/`stop`/`ended` and context state, so Web Audio
+  playback is visible even without a media element;
+- publishes `audioActivity: { playing, mediaCount, webAudioCount,
+  contextStates }` with metadata. The content script treats an explicit
+  `playing` or active audio activity as playing, but ignores elements with
+  `readyState < 2`, no duration and `currentTime === 0` (the hidden unloaded
+  element case).
 
 Update mechanics:
 
@@ -199,8 +235,41 @@ Update mechanics:
   `beardie-nowplaying-metadata-request` DOM event, so metadata set before the
   content script started is not lost;
 - messages whose `event.source` is another window are ignored;
-- a metadata change schedules the normal `mediaState` publish, so the bridge
-  state refreshes without waiting for a media element event.
+- a metadata or playback-state change schedules the normal `mediaState`
+  publish, so the bridge state refreshes without waiting for a media element
+  event;
+- `content.js` recursively scans open shadow roots for `audio`/`video` elements
+  and attaches the media event listeners inside discovered roots. Closed
+  shadow roots remain inaccessible; they must not be guessed or traversed.
+
+### MAIN-world audio command channel
+
+Safari's isolated content script cannot pause a detached `Audio` object or a
+Web Audio source. For `play`, `pause` and `toggle`, the content script therefore
+asks the MAIN-world shim first:
+
+- it dispatches `beardie-nowplaying-audio-hello`; the shim answers with
+  `beardie-nowplaying-audio-result` carrying a nonce;
+- it sends `beardie-nowplaying-audio-command` with
+  `{ requestId, nonce, command }`; the shim answers on
+  `beardie-nowplaying-audio-result` with `{ success, reason, before, after,
+  pausedMedia, resumedContexts, clickedPlayControl, errors, nonce }`.
+
+The shim pauses every tracked attached or detached media element, calls
+`Howler.pause()` when present, and suspends running Web Audio contexts. `play`
+resumes suspended contexts, restarts the last active media element, resumes
+Howler and clicks a visible Play control only when activity is still absent.
+The nonce rotates after every accepted command; an invalid nonce is rejected
+without touching page audio. The content script falls back to the page element
+or Media Session handler only when the shim is unavailable or rejects the
+command, and reports `transport: "main-audio"` on success.
+
+The app's bridge command goes to the frame that reported the effective media.
+A successful page toggle therefore exercises this channel from the app, not
+only from a direct page probe. On 2026-12-13 the app logged
+`transport=page command=toggle ... result=true` and the MAIN result reported
+`command=pause`, `reason=paused`, `before.playing=true`, `after.playing=false`
+for Koel while YouTube stayed independent.
 
 Chrome declares the MAIN-world script in `chrome/manifest.json`. Safari
 registers the same file from the background with
@@ -383,6 +452,94 @@ for each dev session.
   notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
   `UNErrorDomain` 101. Paused System First matching is covered by unit tests;
   live paused verification is pending the user shortcut on the current build.
+- System First commands (2026-12-13): `BeardieTests` 116/116. The command
+  router now tries the matched system client before the bridge for toggle,
+  play/pause, next/previous and favorite, in any playback state. The
+  `offset` field carries the client's preferred skip interval to the page
+  seek fallback. The router also re-reads a forced MediaRemote snapshot before
+  a browser system command and skips it with `reason=client-mismatch` when the
+  live browser client no longer corresponds to the selected tab. Toggle/pause/
+  resume are verified afterwards; an unchanged state gets one page retry.
+- Live Safari System First commands (2026-12-13, macOS 27.2.1, signed worktree
+  Debug build): `hello com.apple.Safari` and `state ... media=3` arrived. The
+  matched Koel tab used `transport=system` for `next` (`NextTrack id=4`),
+  `previous` (`PreviousTrack id=5`), `toggle` (`Pause id=1`), a paused
+  `next` (`NextTrack id=4` while `playing=false`) and resume (`Play id=0`).
+  No bridge `transport=page` command was emitted for those matched operations.
+  The Safari client exposed no `LikeTrack`, so favorite reported
+  `reason=unsupported` without a page fallback, and no skip interval was
+  exposed, so track switching won. A live pause-all case with the paused Koel
+  bridge tab, its playing Safari client and a playing NaviBeat logged
+  `pause-all playing=2 clients=1/0 tabs=0/0 sonos=0/0` and paused NaviBeat; the
+  selected tab was excluded. That proves a matched system client counts even
+  when the bridge tab says paused.
+- Browser multi-tab (2026-12-13, same session): Koel `#10739` and YouTube
+  `#10743` were both playing. With Koel matched at pause-all time and YouTube
+  page-owned, `pause-all` logged
+  `playing=2 clients=0/0 tabs=1/0 sonos=0/0`, page-paused YouTube, excluded
+  Koel, and sent the selected Koel system `Pause` successfully. The bridge after
+  pause-all reported Koel playing and YouTube paused, so the other player was
+  paused and the selected player was not paused by pause-all. MediaRemote
+  health stayed `error=none`. The immediate selected toggle returned success
+  but `logState` still reported Safari `playing=true`; MediaRemote switched its
+  browser client to YouTube during the sequence. A subsequent toggle on Koel
+  alone paused it. This is a browser multi-tab election race, not a pause-all
+  inventory failure: the target transaction elects Safari but cannot guarantee
+  the same playing tab when two tabs are active in one browser. Command-time
+  live-client validation and post-command state verification were added in
+  response. Single-tab live validation passed:
+  `client-check ... result=match`, system `Play`/`Pause`, and
+  `post-check ... playing=true/false result=match` with no page retry. A
+  multi-tab attempt with both tabs playing showed the client flapping: a
+  selected YouTube toggle logged
+  `transport=system skipped reason=client-mismatch ...; trying page` and the
+  page toggle changed the selected tab, with health `error=none`. The same
+  sequence logged `pause-all skipped playing=1` before the selected toggle, so
+  the full two-playing-tab pause-all check remains pending. The validation path
+  is unit-tested (116 tests).
+- Browser playback-state bridge (2026-12-13): `node --test
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 11/11:
+  bridged `playbackState=playing` with no element, hidden unloaded element
+  handling, page audio activity, the runtime toggle invoking the MAIN audio
+  channel (app-path invocation), open shadow-root media, MAIN-world shim
+  playbackState, detached media activity, Web Audio buffer sources, the audio
+  command channel pause/resume with nonce rotation, invalid-nonce rejection and
+  Web Audio suspend/resume.
+  After reloading Koel with the rebuilt appex, the bridge reported
+  `state ... media=2 [YouTube | Sicker by Niniola]`; Koel tab `#6063` had
+  `playbackState = "playing"`, `position = 1.1597012906607354`,
+  `duration = 200.09795918367348`; its page showed
+  `mediaSession.playbackState = "playing"` and the hidden `audio#audio-player`
+  was `paused=false`, `currentTime > 0`, `duration > 0`, `readyState=4`,
+  `volume=1`.
+- Live multi-tab pause-all attempt after the playback fix: with Koel
+  `#6063` and YouTube `#6061` both playing, the selected Koel toggle logged
+  `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`; the other YouTube tab
+  was page-paused and the selected Koel tab was excluded. The selected toggle
+  then logged
+  `transport=system skipped reason=client-mismatch selected=...#6063 ...
+  current=...#6061|YouTube...|playing=false; trying page`, followed by
+  `transport=page command=toggle target=...#6063 offset=default result=false`.
+  Koel remained playing while YouTube was paused; the page-toggle transport
+  could not reach the selected tab. This is a command-transport limitation,
+  not a playback-state classification failure.
+- MAIN audio command channel live check (2026-12-13, Koel `#10862` and YouTube
+  `#10860`): the earlier failure was a stale injected content script after the
+  extension update. Relaunching the signed worktree app restarted the Safari
+  extension process (appex PID changed) and loaded the updated content script;
+  both tabs were then playing. The selected toggle logged
+  `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`, then
+  `transport=system command=toggle result=unavailable
+  reason=no-confident-match; trying page`, `bridge toggle sent to tab 10862`,
+  and `transport=page command=toggle ... result=true`. The MAIN result was
+  `command=pause`, `success=true`, `reason=paused`, `before.playing=true`,
+  `after.playing=false`, with the detached Koel audio listed; YouTube was
+  paused by pause-all and the selected Koel tab was excluded. The immediate
+  toggle used the same page transport and returned a MAIN `command=play`,
+  `success=true`, `reason=playing`, `resumedContexts=1`; bridge
+  `isPlaying=YES`. A further toggle paused through the system path with
+  `post-check ... playing=false result=match`. `logState` ended with
+  `NowPlaying health: adapter=true, targeted=true, clients=2, error=none`.
 
 ## Known limitations
 
@@ -395,9 +552,11 @@ for each dev session.
   see `docs/nowplaying-target-resolver.md`.
 - Content-script commands: play/pause/toggle/seek operate on the primary media
   element; next/previous invoke the page's Media Session handlers through the
-  MAIN-world shim, then seek the primary media element by 15 seconds when no
-  handler is registered. Site-specific actions that are not exposed as Media
-  Session handlers are not reachable generically.
+  MAIN-world shim, then `seekforward`/`seekbackward` with the system client's
+  preferred interval, then seek the primary media element. Site-specific
+  actions that are not exposed as Media Session handlers are not reachable
+  generically. The page path runs only when the selected tab has no confident
+  system match or the targeted MediaRemote command is unavailable.
 - Safari supports `world: "MAIN"` only for dynamically registered content
   scripts, not for the MV2 manifest used here. The background registers
   `shared/mediasession-main.js` through `browser.scripting`; Safari E2E

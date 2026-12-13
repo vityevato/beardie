@@ -120,7 +120,7 @@ final class NowPlayingCoordinator: NSObject {
                 DDLogError("NowPlaying health failed: \(error.localizedDescription)")
             }
 
-            client.fetchSnapshot { snapshotResult in
+            client.fetchSnapshot(force: false) { snapshotResult in
                 switch snapshotResult {
                 case .success(let snapshot):
                     self.store(snapshot: snapshot)
@@ -196,7 +196,7 @@ final class NowPlayingCoordinator: NSObject {
 
         let semaphore = DispatchSemaphore(value: 0)
         var result: NowPlayingSnapshot?
-        client.fetchSnapshot { snapshotResult in
+        client.fetchSnapshot(force: force) { snapshotResult in
             if case .success(let snapshot) = snapshotResult {
                 result = snapshot
                 shared.store(snapshot: snapshot)
@@ -209,8 +209,11 @@ final class NowPlayingCoordinator: NSObject {
 
     /// Finds the MediaRemote client that represents a native application.
     /// Prefers a playing client, then the one with the most metadata.
-    static func client(matching bundleIdentifier: String) -> NowPlayingClient? {
-        guard isEnabled, let snapshot = snapshotSync() else {
+    static func client(
+        matching bundleIdentifier: String,
+        forceRefresh: Bool = false
+    ) -> NowPlayingClient? {
+        guard isEnabled, let snapshot = snapshotSync(force: forceRefresh) else {
             return nil
         }
         let target = bundleIdentifier.lowercased()

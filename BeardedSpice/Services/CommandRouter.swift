@@ -5,6 +5,7 @@
 //  Copyright © 2026 GPL v3 http://www.gnu.org/licenses/gpl.html
 //
 
+import AppKit
 import CocoaLumberjackSwift
 import Foundation
 
@@ -12,7 +13,8 @@ import Foundation
 /// to the XPC controller; unit tests inject a stub.
 protocol NowPlayingRouting {
     var targetedCommandsAvailable: Bool { get }
-    func client(matching bundleIdentifier: String) -> NowPlayingClient?
+    func client(matching bundleIdentifier: String, forceRefresh: Bool) -> NowPlayingClient?
+    func clients(forceRefresh: Bool) -> [NowPlayingClient]
     func sendCommand(
         _ command: Int,
         to bundleIdentifier: String,
@@ -21,18 +23,35 @@ protocol NowPlayingRouting {
     func pauseOthers(exceptBundleIdentifier: String?) -> NowPlayingPauseOthersResult?
 }
 
+extension NowPlayingRouting {
+    func client(matching bundleIdentifier: String) -> NowPlayingClient? {
+        client(matching: bundleIdentifier, forceRefresh: false)
+    }
+
+    func clients() -> [NowPlayingClient] {
+        clients(forceRefresh: false)
+    }
+}
+
 struct LiveNowPlayingRouting: NowPlayingRouting {
 
     var targetedCommandsAvailable: Bool {
         NowPlayingCoordinator.targetedCommandsAvailable
     }
 
-    func client(matching bundleIdentifier: String) -> NowPlayingClient? {
-        if let client = NowPlayingCoordinator.client(matching: bundleIdentifier) {
+    func client(matching bundleIdentifier: String, forceRefresh: Bool) -> NowPlayingClient? {
+        if !forceRefresh,
+           let client = NowPlayingCoordinator.client(matching: bundleIdentifier) {
             return client
         }
-        _ = NowPlayingCoordinator.snapshotSync(force: true)
-        return NowPlayingCoordinator.client(matching: bundleIdentifier)
+        return NowPlayingCoordinator.client(
+            matching: bundleIdentifier,
+            forceRefresh: forceRefresh
+        )
+    }
+
+    func clients(forceRefresh: Bool) -> [NowPlayingClient] {
+        NowPlayingCoordinator.snapshotSync(force: forceRefresh)?.clients ?? []
     }
 
     func sendCommand(
@@ -48,15 +67,63 @@ struct LiveNowPlayingRouting: NowPlayingRouting {
     }
 }
 
+/// The bridge operations the router needs. A protocol keeps command routing
+/// testable without a live WebSocket connection.
+protocol BrowserBridgeRouting {
+    var activeInstances: [BrowserBridgeInstance] { get }
+    func hasActiveInstance(_ instanceId: String) -> Bool
+    func sendCommand(
+        instanceId: String,
+        tabId: Int,
+        command: String,
+        position: Double?,
+        offset: Double?,
+        completion: @escaping (Bool) -> Void
+    )
+}
+
+struct LiveBrowserBridgeRouting: BrowserBridgeRouting {
+
+    var activeInstances: [BrowserBridgeInstance] {
+        BrowserBridgeService.shared.activeInstances
+    }
+
+    func hasActiveInstance(_ instanceId: String) -> Bool {
+        BrowserBridgeService.shared.hasActiveInstance(instanceId)
+    }
+
+    func sendCommand(
+        instanceId: String,
+        tabId: Int,
+        command: String,
+        position: Double?,
+        offset: Double?,
+        completion: @escaping (Bool) -> Void
+    ) {
+        BrowserBridgeService.shared.sendCommand(
+            instanceId: instanceId,
+            tabId: tabId,
+            command: command,
+            position: position,
+            offset: offset,
+            completion: completion
+        )
+    }
+}
+
 /// Routes media commands for the player that the existing selection
 /// (`autoSelectTabWithForceFocused:` / `BSActiveTab`) already chose.
 ///
-/// The router never changes `activeApp.activeTab`. Each method returns `true`
-/// only when a new transport delivered the command:
+/// System First: a bridge tab or native player that is confidently matched to
+/// a MediaRemote client uses a targeted MediaRemote transaction first, for
+/// every command and for any playback state. The bridge page command is only a
+/// fallback when the match is missing/ambiguous, the XPC or targeted commands
+/// are unavailable, the client reports the command as unsupported, or the
+/// transaction fails.
 ///
-/// - bridge tabs: the BrowserBridge `command` message;
-/// - native applications: a targeted MediaRemote transaction through XPC;
-/// - a `false` result means the caller must run the legacy adapter path.
+/// The router never changes `activeApp.activeTab`. Each method returns `true`
+/// only when a transport delivered the command. A `false` result means the
+/// caller must run the adapter fallback path.
 ///
 /// Command methods block while they wait for the bridge ack or the XPC
 /// transaction. Call them off the main queue; the app's working queue is the
@@ -72,12 +139,18 @@ final class CommandRouter: NSObject {
     private enum MediaCommand {
         static let play = 0
         static let pause = 1
+        static let togglePlayPause = 2
         static let nextTrack = 4
         static let previousTrack = 5
-        static let skipForward = 17
-        static let skipBackward = 18
         static let goBackFifteenSeconds = 12
         static let skipFifteenSeconds = 13
+        static let skipForward = 17
+        static let skipBackward = 18
+        /// `SeekToPlaybackPosition` is 24 on current macOS releases. It needs a
+        /// position payload, which the vendored targeted transaction cannot
+        /// send yet; the router recognizes it as a seek-capable system command
+        /// and uses the page seek fallback instead.
+        static let seekToPlaybackPosition = 24
     }
 
     enum RoutedCommand {
@@ -87,10 +160,57 @@ final class CommandRouter: NSObject {
         case favorite
     }
 
-    private let routing: NowPlayingRouting
+    /// One targeted MediaRemote action chosen for a client.
+    struct MediaRemotePlan: Equatable {
+        enum Kind: Equatable {
+            case transport
+            case track
+            case skip
+            case seekToPlaybackPosition
+            case favorite
+        }
 
-    init(routing: NowPlayingRouting = LiveNowPlayingRouting()) {
+        let identifier: Int
+        let name: String?
+        let kind: Kind
+        let preferredInterval: Double?
+    }
+
+    private struct BrowserPlayer {
+        let instance: BrowserBridgeInstance
+        let tab: BrowserBridgeTab
+        let client: NowPlayingClient?
+
+        var key: String {
+            "\(instance.instanceId)#\(tab.tabId)"
+        }
+
+        var isPlaying: Bool {
+            tab.playbackState?.lowercased() == "playing"
+        }
+    }
+
+    private struct PauseExclusions {
+        var clientIdentifiers = Set<String>()
+        var bundleIdentifiers = Set<String>()
+        var bridgeTabKey: String?
+        var sonosKey: String?
+    }
+
+    private static let maximumBridgeInstanceAge: TimeInterval = 120
+
+    private let routing: NowPlayingRouting
+    private let bridgeRouting: BrowserBridgeRouting
+    private let sonosTabsProvider: () -> [TabAdapter]
+
+    init(
+        routing: NowPlayingRouting = LiveNowPlayingRouting(),
+        bridgeRouting: BrowserBridgeRouting = LiveBrowserBridgeRouting(),
+        sonosTabs: @escaping () -> [TabAdapter] = CommandRouter.liveSonosTabs
+    ) {
         self.routing = routing
+        self.bridgeRouting = bridgeRouting
+        self.sonosTabsProvider = sonosTabs
         super.init()
     }
 
@@ -101,6 +221,13 @@ final class CommandRouter: NSObject {
         guard let tab = selection.activeTab else {
             return false
         }
+        // Play/pause is the one action that pauses other playing players. The
+        // trigger lives here so every entry point that reaches the selected
+        // player's toggle (media key, shortcut, adapter fallback) shares it.
+        // It runs before the selected toggle so the decision uses the
+        // pre-action playing state; the selected player is always excluded and
+        // nothing runs while only one player is playing.
+        _ = pauseOtherPlayingPlayers(excluding: selection)
         let performed = route(tab: tab, command: .toggle)
         if performed {
             notifyToggle(tab: tab, selection: selection)
@@ -144,8 +271,160 @@ final class CommandRouter: NSObject {
         return performed
     }
 
+    /// Pauses every other playing player. Matched MediaRemote clients and
+    /// native players use targeted pause transactions, unmatched browser tabs
+    /// use the bridge page `pause`, and playing Sonos rooms use their adapter.
+    ///
+    /// The selected player is excluded. Nothing happens unless at least two
+    /// players are playing, counted from bridge tabs, non-browser MediaRemote
+    /// clients and Sonos rooms. Returns `true` when at least one other player
+    /// was paused.
+    @discardableResult
+    func pauseOtherPlayingPlayers(excluding selection: BSActiveTab?) -> Bool {
+        let now = Date()
+        let clients = routing.clients()
+        let browserPlayers = makeBrowserPlayers(clients: clients, now: now)
+        // System First: a confident MediaRemote match is authoritative for
+        // pause-all. A stale bridge playback state must not hide a player that
+        // the system says is playing. Either source reporting "playing" keeps
+        // the player in the inventory.
+        let playingBrowserTabs = browserPlayers.filter {
+            $0.isPlaying || $0.client?.isPlaying == true
+        }
+        let playingSonosTabs = sonosTabsProvider().filter { $0.isPlaying() }
+        let playingClients = clients.filter { $0.isPlaying }
+
+        let bridgeBundles = Set(
+            bridgeRouting.activeInstances.compactMap {
+                ($0.bundleIdentifier ?? $0.browser).lowercased()
+            }
+        )
+        let nativePlayingBundles = Set(playingClients.compactMap { client -> String? in
+            guard let bundle = client.effectiveBundleIdentifier else {
+                return nil
+            }
+            let key = bundle.lowercased()
+            guard !bridgeBundles.contains(key),
+                  !NowPlayingNativeTabs.isBrowserBundle(bundle),
+                  key != SonosTabAdapter.bundleId.lowercased()
+            else {
+                return nil
+            }
+            if let application = NSRunningApplication
+                .runningApplications(withBundleIdentifier: bundle)
+                .first,
+               application.activationPolicy != .regular {
+                return nil
+            }
+            return key
+        })
+
+        let playingCount = playingBrowserTabs.count
+            + nativePlayingBundles.count
+            + playingSonosTabs.count
+        guard playingCount > 1 else {
+            DDLogDebug("CommandRouter: pause-all skipped playing=\(playingCount)")
+            return false
+        }
+
+        let exclusions = pauseExclusions(for: selection)
+        var pausedBundles = Set<String>()
+        var failedBundles = Set<String>()
+        var pausedClientBundles: [String] = []
+        var failedClientBundles: [String] = []
+
+        let matchedPlayingClientIdentifiers = Set(
+            playingBrowserTabs.compactMap { $0.client?.sourceIdentifier }
+        )
+
+        for client in playingClients {
+            guard let bundle = client.effectiveBundleIdentifier, !bundle.isEmpty else {
+                continue
+            }
+            let key = bundle.lowercased()
+            if exclusions.clientIdentifiers.contains(client.sourceIdentifier)
+                || exclusions.bundleIdentifiers.contains(key) {
+                continue
+            }
+            // A browser client is targeted only when the resolver matched it to
+            // a playing tab. An unmatched browser tab is paused through the
+            // page command, so the MediaRemote election cannot hit another tab.
+            let isBrowserClient = bridgeBundles.contains(key)
+                || NowPlayingNativeTabs.isBrowserBundle(bundle)
+            if isBrowserClient,
+               !matchedPlayingClientIdentifiers.contains(client.sourceIdentifier) {
+                continue
+            }
+            guard !pausedBundles.contains(key), !failedBundles.contains(key) else {
+                continue
+            }
+            if performPause(for: client) {
+                pausedBundles.insert(key)
+                pausedClientBundles.append(bundle)
+            } else {
+                failedBundles.insert(key)
+                failedClientBundles.append(bundle)
+            }
+        }
+
+        var pausedTabKeys: [String] = []
+        var failedTabKeys: [String] = []
+        for player in playingBrowserTabs {
+            if player.key == exclusions.bridgeTabKey {
+                continue
+            }
+            let matchedBundle = player.client?.effectiveBundleIdentifier?.lowercased()
+            if let matchedBundle, pausedBundles.contains(matchedBundle) {
+                continue
+            }
+            if sendBridgeCommand(named: "pause", bridge: player) {
+                pausedTabKeys.append(player.key)
+            } else {
+                failedTabKeys.append(player.key)
+            }
+        }
+
+        var pausedSonosKeys: [String] = []
+        var failedSonosKeys: [String] = []
+        for tab in playingSonosTabs {
+            let key = playerKey(for: tab)
+            if let key, key == exclusions.sonosKey {
+                continue
+            }
+            if tab.pause() {
+                if let key {
+                    pausedSonosKeys.append(key)
+                }
+            } else if let key {
+                failedSonosKeys.append(key)
+            }
+        }
+
+        let paused = !pausedClientBundles.isEmpty
+            || !pausedTabKeys.isEmpty
+            || !pausedSonosKeys.isEmpty
+        DDLogDebug(
+            "CommandRouter: pause-all playing=\(playingCount) "
+                + "clients=\(pausedClientBundles.count)/\(failedClientBundles.count) "
+                + "tabs=\(pausedTabKeys.count)/\(failedTabKeys.count) "
+                + "sonos=\(pausedSonosKeys.count)/\(failedSonosKeys.count)"
+        )
+        if !failedClientBundles.isEmpty {
+            DDLogDebug(
+                "CommandRouter: pause-all failed clients=\(failedClientBundles.joined(separator: ", "))"
+            )
+        }
+        if !failedTabKeys.isEmpty {
+            DDLogDebug(
+                "CommandRouter: pause-all failed tabs=\(failedTabKeys.joined(separator: ", "))"
+            )
+        }
+        return paused
+    }
+
     /// Pauses every other playing MediaRemote client through separate XPC
-    /// transactions. Returns `true` when the XPC service accepted the request.
+    /// transactions. Kept as the MediaRemote-only debug entry point; the
+    /// automatic pause-all also covers unmatched bridge tabs and Sonos.
     @objc(pauseOthersExceptSelection:)
     func pauseOthers(except selection: BSActiveTab?) -> Bool {
         let excluded = selection?.activeTab.flatMap { mediaRemoteBundleIdentifier(for: $0) }
@@ -159,24 +438,30 @@ final class CommandRouter: NSObject {
     /// `BSActiveTab` rather than through the selection-based router methods.
     func perform(command: RoutedCommand, client: NowPlayingClient) -> Bool {
         guard routing.targetedCommandsAvailable else {
+            DDLogDebug(
+                "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                    + "result=unavailable reason=targeted-commands-unavailable"
+            )
             return false
         }
         guard let bundleIdentifier = client.effectiveBundleIdentifier else {
             return false
         }
-        guard let identifier = mediaRemoteCommand(for: command, client: client) else {
-            DDLogInfo(
-                "CommandRouter: no supported MediaRemote command for "
-                    + "\(routedCommandName(for: command)) on \(bundleIdentifier); "
-                    + "available: \(availableCommands(client))"
+        guard let plan = Self.mediaRemotePlan(for: command, client: client) else {
+            DDLogDebug(
+                "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                    + "target=\(bundleIdentifier) result=unavailable "
+                    + "reason=unsupported available=\(availableCommands(client))"
             )
             return false
         }
-        return sendMediaRemoteCommand(identifier, to: bundleIdentifier)
+        return send(plan: plan, client: client, bundleIdentifier: bundleIdentifier, source: "native")
     }
 
     /// Explicit pause for the generic native adapter. A paused client is
-    /// already in the desired state and does not need a transaction.
+    /// already in the desired state and does not need a transaction. When the
+    /// client cannot pause directly but exposes `TogglePlayPause`, the toggle is
+    /// safe because the client is playing.
     func performPause(for client: NowPlayingClient) -> Bool {
         guard routing.targetedCommandsAvailable else {
             return false
@@ -187,43 +472,350 @@ final class CommandRouter: NSObject {
         guard client.isPlaying else {
             return true
         }
-        let identifier = client.commandIdentifier(named: "Pause")
-            ?? (client.supportsCommand(identifier: MediaCommand.pause) == false
-                ? nil
-                : MediaCommand.pause)
-        guard let identifier else {
+        guard let plan = Self.pausePlan(for: client) else {
+            DDLogDebug(
+                "CommandRouter: transport=system command=pause target=\(bundleIdentifier) "
+                    + "result=unavailable reason=unsupported"
+            )
             return false
         }
-        return sendMediaRemoteCommand(identifier, to: bundleIdentifier)
+        return send(plan: plan, client: client, bundleIdentifier: bundleIdentifier, source: "pause")
     }
 
-    /// Runs a command for the selected bridge tab. The page is tried first;
-    /// MediaRemote is the fallback when the page has no transport. Used by
-    /// `BrowserBridgeTabAdapter` when `BSActiveTab` calls the adapter directly.
-    func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
-        if sendBridgeCommand(bridge: bridge, command: command) {
-            return true
+    // MARK: - Browser command validation
+
+    private func bridgeCommandContext(
+        for bridge: BrowserBridgeTabAdapter
+    ) -> (instance: BrowserBridgeInstance, tab: BrowserBridgeTab)? {
+        if let instance = bridgeRouting.activeInstances.first(
+            where: { $0.instanceId == bridge.bridgeInstanceId }
+        ),
+           let tab = instance.tabs.first(where: { $0.tabId == bridge.bridgeTabId }) {
+            return (instance, tab)
         }
-        DDLogInfo(
-            "CommandRouter: bridge \(routedCommandName(for: command)) "
-                + "unavailable, trying MediaRemote"
+        return (bridge.bridgeInstanceSnapshot, bridge.bridgeTabSnapshot)
+    }
+
+    private func bestBrowserClient(
+        bundleIdentifier: String,
+        clients: [NowPlayingClient]
+    ) -> NowPlayingClient? {
+        let target = bundleIdentifier.lowercased()
+        let matches = clients.filter {
+            ($0.effectiveBundleIdentifier ?? "").lowercased() == target
+        }
+        return matches.max { left, right in
+            clientScore(left) < clientScore(right)
+        }
+    }
+
+    private func clientScore(_ client: NowPlayingClient) -> Int {
+        var score = 0
+        if client.isPlaying {
+            score += 4
+        }
+        if client.title != nil {
+            score += 2
+        }
+        if !client.supportedCommands.isEmpty {
+            score += 1
+        }
+        return score
+    }
+
+    /// Command-time System First gate for browser tabs.
+    ///
+    /// The cached adapter match is not enough: MediaRemote can move its browser
+    /// client to another playing tab between selection and the command. This
+    /// re-reads the live clients, re-resolves the selected tab through the same
+    /// `BrowserTargetResolver` path, and requires the resolver and the browser's
+    /// currently exposed client to agree with the cached client.
+    private func validatedSystemClient(
+        for bridge: BrowserBridgeTabAdapter,
+        cachedClient: NowPlayingClient
+    ) -> NowPlayingClient? {
+        guard let context = bridgeCommandContext(for: bridge) else {
+            DDLogDebug(
+                "CommandRouter: transport=system skipped reason=client-mismatch "
+                    + "selected=\(bridge.bridgeIdentityKey)|\(cachedClient.sourceIdentifier) "
+                    + "current=no-context; trying page"
+            )
+            return nil
+        }
+
+        let now = Date()
+        let clients = routing.clients(forceRefresh: true)
+        let resolved = BrowserTargetResolver.resolveClient(
+            instance: context.instance,
+            tab: context.tab,
+            clients: clients,
+            now: now
         )
-        return sendMediaRemoteCommand(for: command, bridge: bridge)
+        let current = bestBrowserClient(
+            bundleIdentifier: bridge.bridgeBrowserBundleIdentifier,
+            clients: clients
+        )
+        let currentDescription = current.map {
+            "\($0.sourceIdentifier)|\($0.title ?? "untitled")|playing=\($0.isPlaying)"
+        } ?? "none"
+        let resolvedDescription = resolved.map {
+            "\($0.sourceIdentifier)|\($0.title ?? "untitled")"
+        } ?? "none"
+
+        guard let resolved,
+              let current,
+              resolved.sourceIdentifier == cachedClient.sourceIdentifier,
+              current.sourceIdentifier == cachedClient.sourceIdentifier
+        else {
+            DDLogDebug(
+                "CommandRouter: transport=system skipped reason=client-mismatch "
+                    + "selected=\(bridge.bridgeIdentityKey)|\(cachedClient.sourceIdentifier) "
+                    + "resolved=\(resolvedDescription) current=\(currentDescription); trying page"
+            )
+            return nil
+        }
+
+        DDLogDebug(
+            "CommandRouter: client-check selected=\(bridge.bridgeIdentityKey)|"
+                + "\(cachedClient.sourceIdentifier) current=\(currentDescription) result=match"
+        )
+        return resolved
     }
 
-    /// Explicit pause for the bridge tab. A browser-wide MediaRemote pause is
-    /// only safe when the browser has one media tab.
-    func performPause(for bridge: BrowserBridgeTabAdapter) -> Bool {
-        if sendBridgeCommand(named: "pause", bridge: bridge) {
-            return true
+    /// Post-command state check for a browser toggle/pause/resume. A successful
+    /// MediaRemote transaction only means Safari accepted the command; it does
+    /// not prove the selected tab changed. The live client is re-resolved after
+    /// a short settle window.
+    private func verifyBrowserState(
+        bridge: BrowserBridgeTabAdapter,
+        expectedPlaying: Bool,
+        attempts: Int = 2
+    ) -> (matched: Bool, detail: String) {
+        var detail = "no-context"
+        for attempt in 0..<attempts {
+            if attempt > 0 {
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            guard let context = bridgeCommandContext(for: bridge) else {
+                detail = "no-context"
+                continue
+            }
+            let now = Date()
+            let clients = routing.clients(forceRefresh: true)
+            guard let client = BrowserTargetResolver.resolveClient(
+                instance: context.instance,
+                tab: context.tab,
+                clients: clients,
+                now: now
+            ) else {
+                detail = "client-mismatch"
+                continue
+            }
+            detail = "\(client.sourceIdentifier)|\(client.title ?? "untitled") "
+                + "|playing=\(client.isPlaying)"
+            if client.isPlaying == expectedPlaying {
+                return (true, detail)
+            }
         }
-        guard
-            BrowserBridgeService.shared.mediaTabCount(instanceId: bridge.bridgeInstanceId) <= 1,
-            let client = routing.client(matching: bridge.bridgeBrowserBundleIdentifier)
-        else {
+        return (false, detail)
+    }
+
+    /// Runs a command for the selected bridge tab.
+    ///
+    /// The confidently matched system client is tried first, regardless of the
+    /// tab's playback state. The bridge page command runs only when the match is
+    /// missing/ambiguous, targeted commands are unavailable, the live client no
+    /// longer corresponds to the selected tab, the client does not expose the
+    /// command, the targeted transaction fails, or a toggle/pause does not
+    /// change the selected tab's state.
+    func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        let cachedClient = bridge.systemClient
+        var systemClient: NowPlayingClient?
+        var plan: MediaRemotePlan?
+
+        if let cachedClient {
+            if routing.targetedCommandsAvailable {
+                systemClient = validatedSystemClient(
+                    for: bridge,
+                    cachedClient: cachedClient
+                )
+                if let systemClient {
+                    plan = Self.mediaRemotePlan(for: command, client: systemClient)
+                }
+            } else {
+                DDLogDebug(
+                    "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                        + "result=unavailable reason=targeted-commands-unavailable; trying page"
+                )
+            }
+        } else {
+            DDLogDebug(
+                "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                    + "result=unavailable reason=no-confident-match; trying page"
+            )
+        }
+
+        let offsetClient = systemClient ?? cachedClient
+        let offsetPlan = plan ?? offsetClient.flatMap {
+            Self.mediaRemotePlan(for: command, client: $0)
+        }
+        let pageOffset = pageSeekOffset(
+            for: command,
+            client: offsetClient,
+            plan: offsetPlan
+        )
+
+        if let systemClient, let bundleIdentifier = systemClient.effectiveBundleIdentifier {
+            if let plan {
+                let wasPlaying = systemClient.isPlaying
+                if send(
+                    plan: plan,
+                    client: systemClient,
+                    bundleIdentifier: bundleIdentifier,
+                    source: "bridge tab \(bridge.bridgeTabId)"
+                ) {
+                    guard command == .toggle else {
+                        return true
+                    }
+                    let expectedPlaying = !wasPlaying
+                    let check = verifyBrowserState(
+                        bridge: bridge,
+                        expectedPlaying: expectedPlaying
+                    )
+                    DDLogDebug(
+                        "CommandRouter: post-check command=toggle "
+                            + "expected=\(expectedPlaying) selected=\(bridge.bridgeIdentityKey) "
+                            + "current=\(check.detail) "
+                            + "result=\(check.matched ? "match" : "unchanged")"
+                    )
+                    if check.matched {
+                        return true
+                    }
+                    DDLogDebug(
+                        "CommandRouter: transport=system command=toggle "
+                            + "result=state-unchanged selected=\(bridge.bridgeIdentityKey); "
+                            + "trying page"
+                    )
+                    let pageRetry = sendBridgeCommand(
+                        named: "toggle",
+                        bridge: bridge,
+                        offset: pageOffset
+                    )
+                    DDLogDebug(
+                        "CommandRouter: transport=page-retry command=toggle "
+                            + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
+                            + "offset=\(pageOffset.map { String($0) } ?? "default") "
+                            + "result=\(pageRetry)"
+                    )
+                    if pageRetry {
+                        let pageCheck = verifyBrowserState(
+                            bridge: bridge,
+                            expectedPlaying: expectedPlaying
+                        )
+                        DDLogDebug(
+                            "CommandRouter: post-check transport=page command=toggle "
+                                + "expected=\(expectedPlaying) current=\(pageCheck.detail) "
+                                + "result=\(pageCheck.matched ? "match" : "unchanged")"
+                        )
+                    }
+                    return pageRetry
+                }
+                DDLogDebug(
+                    "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                        + "target=\(bundleIdentifier) result=failed; trying page"
+                )
+            } else {
+                DDLogDebug(
+                    "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
+                        + "target=\(bundleIdentifier) result=unavailable "
+                        + "reason=unsupported available=\(availableCommands(systemClient))"
+                )
+            }
+        }
+
+        guard let pageCommand = bridgeCommandName(for: command) else {
             return false
         }
-        return performPause(for: client)
+        let sent = sendBridgeCommand(named: pageCommand, bridge: bridge, offset: pageOffset)
+        DDLogDebug(
+            "CommandRouter: transport=page command=\(routedCommandName(for: command)) "
+                + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
+                + "offset=\(pageOffset.map { String($0) } ?? "default") result=\(sent)"
+        )
+        return sent
+    }
+
+    /// Explicit pause for the bridge tab. The live matched client is targeted
+    /// first; the page `pause` is the fallback for an unmatched tab, a client
+    /// mismatch, an unsupported Pause command, a failed transaction, or a
+    /// transaction that leaves the selected tab playing.
+    func performPause(for bridge: BrowserBridgeTabAdapter) -> Bool {
+        if let cachedClient = bridge.systemClient, routing.targetedCommandsAvailable {
+            if let client = validatedSystemClient(
+                for: bridge,
+                cachedClient: cachedClient
+            ), let bundleIdentifier = client.effectiveBundleIdentifier {
+                if performPause(for: client) {
+                    let check = verifyBrowserState(
+                        bridge: bridge,
+                        expectedPlaying: false
+                    )
+                    DDLogDebug(
+                        "CommandRouter: post-check command=pause expected=false "
+                            + "selected=\(bridge.bridgeIdentityKey) current=\(check.detail) "
+                            + "result=\(check.matched ? "match" : "unchanged")"
+                    )
+                    if check.matched {
+                        DDLogDebug(
+                            "CommandRouter: transport=system command=pause "
+                                + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) "
+                                + "result=success"
+                        )
+                        return true
+                    }
+                    DDLogDebug(
+                        "CommandRouter: transport=system command=pause "
+                            + "result=state-unchanged selected=\(bridge.bridgeIdentityKey); "
+                            + "trying page"
+                    )
+                    let pageRetry = sendBridgeCommand(named: "pause", bridge: bridge)
+                    DDLogDebug(
+                        "CommandRouter: transport=page-retry command=pause "
+                            + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
+                            + "result=\(pageRetry)"
+                    )
+                    if pageRetry {
+                        let pageCheck = verifyBrowserState(
+                            bridge: bridge,
+                            expectedPlaying: false
+                        )
+                        DDLogDebug(
+                            "CommandRouter: post-check transport=page command=pause "
+                                + "current=\(pageCheck.detail) "
+                                + "result=\(pageCheck.matched ? "match" : "unchanged")"
+                        )
+                    }
+                    return pageRetry
+                }
+                DDLogDebug(
+                    "CommandRouter: transport=system command=pause "
+                        + "target=\(bundleIdentifier) tab=\(bridge.bridgeTabId) "
+                        + "result=unavailable; trying page"
+                )
+            }
+        } else if bridge.systemClient != nil {
+            DDLogDebug(
+                "CommandRouter: transport=system command=pause "
+                    + "result=unavailable reason=targeted-commands-unavailable; trying page"
+            )
+        }
+
+        let sent = sendBridgeCommand(named: "pause", bridge: bridge)
+        DDLogDebug(
+            "CommandRouter: transport=page command=pause "
+                + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) result=\(sent)"
+        )
+        return sent
     }
 
     // MARK: - Routing
@@ -240,24 +832,23 @@ final class CommandRouter: NSObject {
         return false
     }
 
-    private func sendBridgeCommand(bridge: BrowserBridgeTabAdapter, command: RoutedCommand) -> Bool {
-        guard let name = bridgeCommandName(for: command) else {
-            return false
-        }
-        return sendBridgeCommand(named: name, bridge: bridge)
-    }
-
-    private func sendBridgeCommand(named name: String, bridge: BrowserBridgeTabAdapter) -> Bool {
-        guard BrowserBridgeService.shared.hasActiveInstance(bridge.bridgeInstanceId) else {
+    private func sendBridgeCommand(
+        named name: String,
+        bridge: BrowserBridgeTabAdapter,
+        offset: Double? = nil
+    ) -> Bool {
+        guard bridgeRouting.hasActiveInstance(bridge.bridgeInstanceId) else {
             return false
         }
 
         let semaphore = DispatchSemaphore(value: 0)
         var success = false
-        BrowserBridgeService.shared.sendCommand(
+        bridgeRouting.sendCommand(
             instanceId: bridge.bridgeInstanceId,
             tabId: bridge.bridgeTabId,
-            command: name
+            command: name,
+            position: nil,
+            offset: offset
         ) { result in
             success = result
             semaphore.signal()
@@ -267,6 +858,27 @@ final class CommandRouter: NSObject {
         if success {
             DDLogInfo("CommandRouter: bridge \(name) sent to tab \(bridge.bridgeTabId)")
         }
+        return success
+    }
+
+    private func sendBridgeCommand(named name: String, bridge: BrowserPlayer) -> Bool {
+        guard bridgeRouting.hasActiveInstance(bridge.instance.instanceId) else {
+            return false
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var success = false
+        bridgeRouting.sendCommand(
+            instanceId: bridge.instance.instanceId,
+            tabId: bridge.tab.tabId,
+            command: name,
+            position: nil,
+            offset: nil
+        ) { result in
+            success = result
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + 3.5)
         return success
     }
 
@@ -296,59 +908,60 @@ final class CommandRouter: NSObject {
         }
     }
 
-    private func sendMediaRemoteCommand(for command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
-        // MediaRemote targets the browser's elected media session, not the
-        // selected bridge tab. With several media tabs that can control a
-        // different player, so keep the command inside the selected tab.
-        let mediaTabs = BrowserBridgeService.shared.mediaTabCount(
-            instanceId: bridge.bridgeInstanceId
-        )
-        guard mediaTabs <= 1 else {
-            DDLogInfo(
-                "CommandRouter: \(mediaTabs) media tabs in \(bridge.bridgeInstanceId); "
-                    + "skipping browser-wide MediaRemote fallback"
-            )
-            return false
-        }
-        guard let bundleIdentifier = mediaRemoteBundleIdentifier(for: bridge) else {
-            DDLogInfo("CommandRouter: bridge tab has no browser bundle identifier")
-            return false
-        }
-        guard let client = routing.client(matching: bundleIdentifier) else {
-            DDLogInfo("CommandRouter: no MediaRemote client for \(bundleIdentifier)")
-            return false
-        }
-        return sendMediaRemoteCommand(
-            for: command,
-            client: client,
-            bundleIdentifier: bundleIdentifier
-        )
-    }
-
-    private func sendMediaRemoteCommand(
-        for command: RoutedCommand,
+    /// Sends one plan. `SeekToPlaybackPosition` is recognized as a supported
+    /// system seek but cannot carry a position through the current targeted
+    /// transaction; it deliberately falls through to the page seek with the
+    /// client's preferred interval.
+    private func send(
+        plan: MediaRemotePlan,
         client: NowPlayingClient,
-        bundleIdentifier: String
+        bundleIdentifier: String,
+        source: String
     ) -> Bool {
         guard routing.targetedCommandsAvailable else {
             return false
         }
-        guard let commandIdentifier = mediaRemoteCommand(for: command, client: client) else {
-            DDLogInfo(
-                "CommandRouter: no supported MediaRemote command for "
-                    + "\(routedCommandName(for: command)) on \(bundleIdentifier); "
-                    + "available: \(availableCommands(client))"
+        guard plan.kind != .seekToPlaybackPosition else {
+            DDLogDebug(
+                "CommandRouter: transport=system command=\(plan.name ?? "seek") "
+                    + "target=\(bundleIdentifier) result=unavailable "
+                    + "reason=seek-position-payload-unsupported"
             )
             return false
         }
-        let commandName = client.supportedCommands
-            .first { $0.identifier == commandIdentifier }?
-            .name ?? "unnamed"
+
+        let commandName = plan.name ?? "unnamed"
         DDLogInfo(
-            "CommandRouter: \(routedCommandName(for: command)) -> MediaRemote "
-                + "\(commandIdentifier) (\(commandName)) on \(bundleIdentifier)"
+            "CommandRouter: \(routedCommandName(forPlan: plan)) -> MediaRemote "
+                + "\(plan.identifier) (\(commandName)) on \(bundleIdentifier) "
+                + "source=\(source)"
         )
-        return sendMediaRemoteCommand(commandIdentifier, to: bundleIdentifier)
+        let sent = sendMediaRemoteCommand(plan.identifier, to: bundleIdentifier)
+        DDLogDebug(
+            "CommandRouter: transport=system command=\(routedCommandName(forPlan: plan)) "
+                + "target=\(bundleIdentifier) action=\(commandName) "
+                + "id=\(plan.identifier) interval=\(plan.preferredInterval.map { String($0) } ?? "none") "
+                + "result=\(sent ? "success" : "failure")"
+        )
+        return sent
+    }
+
+    private func routedCommandName(forPlan plan: MediaRemotePlan) -> String {
+        switch plan.kind {
+        case .transport:
+            return plan.name == "Pause" ? "pause" : "toggle"
+        case .track:
+            let isPrevious = plan.identifier == MediaCommand.previousTrack
+                || plan.name?.lowercased().contains("previous") == true
+            return isPrevious ? "previous" : "next"
+        case .skip, .seekToPlaybackPosition:
+            let isPrevious = plan.identifier == MediaCommand.skipBackward
+                || plan.identifier == MediaCommand.goBackFifteenSeconds
+                || plan.name?.lowercased().contains("back") == true
+            return isPrevious ? "previous" : "next"
+        case .favorite:
+            return "favorite"
+        }
     }
 
     private func availableCommands(_ client: NowPlayingClient) -> String {
@@ -385,70 +998,175 @@ final class CommandRouter: NSObject {
         return result.sent && result.elected
     }
 
-    private func mediaRemoteCommand(for command: RoutedCommand, client: NowPlayingClient) -> Int? {
+    // MARK: - Command plans
+
+    /// Chooses the targeted MediaRemote action for a command.
+    ///
+    /// Next/Previous precedence:
+    /// 1. `NextTrack` / `PreviousTrack` when enabled;
+    /// 2. otherwise a skip or seek command (`SkipForward`, `SkipBackward`,
+    ///    `SkipFifteenSeconds`, `GoBackFifteenSeconds`,
+    ///    `SeekToPlaybackPosition`).
+    ///
+    /// Track switching wins when both kinds are available. The preferred
+    /// interval from the skip command's options is carried in the plan for the
+    /// page fallback and diagnostics.
+    static func mediaRemotePlan(
+        for command: RoutedCommand,
+        client: NowPlayingClient
+    ) -> MediaRemotePlan? {
         switch command {
         case .toggle:
             if let identifier = client.commandIdentifier(named: "TogglePlayPause"),
                client.supportsCommand(identifier: identifier) != false {
-                return identifier
+                return MediaRemotePlan(
+                    identifier: identifier,
+                    name: reportedName(identifier, client: client) ?? "TogglePlayPause",
+                    kind: .transport,
+                    preferredInterval: nil
+                )
             }
             let fallback = client.isPlaying ? MediaCommand.pause : MediaCommand.play
             if client.supportsCommand(identifier: fallback) != false {
-                return fallback
+                return MediaRemotePlan(
+                    identifier: fallback,
+                    name: reportedName(fallback, client: client)
+                        ?? (client.isPlaying ? "Pause" : "Play"),
+                    kind: .transport,
+                    preferredInterval: nil
+                )
             }
             return nil
         case .next:
-            if let identifier = reportedCommand(
+            if let identifier = enabledCommand(
                 client,
                 names: ["NextTrack"],
                 fallback: MediaCommand.nextTrack
             ) {
-                return identifier
+                return MediaRemotePlan(
+                    identifier: identifier,
+                    name: reportedName(identifier, client: client) ?? "NextTrack",
+                    kind: .track,
+                    preferredInterval: client.preferredSeekInterval(forward: true)
+                )
             }
-            if let identifier = reportedCommand(
-                client,
-                names: ["SkipForward", "SkipForward15Seconds"],
-                fallback: MediaCommand.skipForward
-            ) {
-                return identifier
-            }
-            return reportedCommand(
-                client,
-                names: ["SkipFifteenSeconds"],
-                fallback: MediaCommand.skipFifteenSeconds
-            )
+            return seekPlan(for: client, forward: true)
         case .previous:
-            if let identifier = reportedCommand(
+            if let identifier = enabledCommand(
                 client,
                 names: ["PreviousTrack"],
                 fallback: MediaCommand.previousTrack
             ) {
-                return identifier
+                return MediaRemotePlan(
+                    identifier: identifier,
+                    name: reportedName(identifier, client: client) ?? "PreviousTrack",
+                    kind: .track,
+                    preferredInterval: client.preferredSeekInterval(forward: false)
+                )
             }
-            if let identifier = reportedCommand(
-                client,
-                names: ["SkipBackward", "SkipBackward15Seconds"],
-                fallback: MediaCommand.skipBackward
-            ) {
-                return identifier
-            }
-            return reportedCommand(
-                client,
-                names: ["GoBackFifteenSeconds"],
-                fallback: MediaCommand.goBackFifteenSeconds
-            )
+            return seekPlan(for: client, forward: false)
         case .favorite:
             guard let identifier = client.commandIdentifier(named: "LikeTrack") else {
                 return nil
             }
-            return client.supportsCommand(identifier: identifier) == false ? nil : identifier
+            guard client.supportsCommand(identifier: identifier) != false else {
+                return nil
+            }
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: "LikeTrack",
+                kind: .favorite,
+                preferredInterval: nil
+            )
         }
+    }
+
+    /// Explicit pause plan. `Pause` is the direct command; when it is not
+    /// exposed, `TogglePlayPause` is safe because the client is playing.
+    static func pausePlan(for client: NowPlayingClient) -> MediaRemotePlan? {
+        if let identifier = client.commandIdentifier(named: "Pause") {
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: "Pause",
+                kind: .transport,
+                preferredInterval: nil
+            )
+        }
+        if client.supportsCommand(identifier: MediaCommand.pause) != false {
+            return MediaRemotePlan(
+                identifier: MediaCommand.pause,
+                name: reportedName(MediaCommand.pause, client: client) ?? "Pause",
+                kind: .transport,
+                preferredInterval: nil
+            )
+        }
+        if let identifier = client.commandIdentifier(named: "TogglePlayPause") {
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: "TogglePlayPause",
+                kind: .transport,
+                preferredInterval: nil
+            )
+        }
+        return nil
+    }
+
+    private static func seekPlan(
+        for client: NowPlayingClient,
+        forward: Bool
+    ) -> MediaRemotePlan? {
+        let skipNames = forward
+            ? ["SkipForward", "SkipForward15Seconds"]
+            : ["SkipBackward", "SkipBackward15Seconds"]
+        let skipFallback = forward ? MediaCommand.skipForward : MediaCommand.skipBackward
+        if let identifier = enabledCommand(client, names: skipNames, fallback: skipFallback) {
+            let command = command(identifier, client: client)
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: command?.name ?? (forward ? "SkipForward" : "SkipBackward"),
+                kind: .skip,
+                preferredInterval: command?.preferredInterval
+                    ?? client.preferredSeekInterval(forward: forward)
+            )
+        }
+
+        let fixedNames = forward
+            ? ["SkipFifteenSeconds"]
+            : ["GoBackFifteenSeconds"]
+        let fixedFallback = forward
+            ? MediaCommand.skipFifteenSeconds
+            : MediaCommand.goBackFifteenSeconds
+        if let identifier = enabledCommand(client, names: fixedNames, fallback: fixedFallback) {
+            let command = command(identifier, client: client)
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: command?.name ?? (forward ? "SkipFifteenSeconds" : "GoBackFifteenSeconds"),
+                kind: .skip,
+                preferredInterval: command?.preferredInterval ?? 15
+            )
+        }
+
+        if let identifier = enabledCommand(
+            client,
+            names: ["SeekToPlaybackPosition"],
+            fallback: MediaCommand.seekToPlaybackPosition
+        ) {
+            let command = command(identifier, client: client)
+            return MediaRemotePlan(
+                identifier: identifier,
+                name: command?.name ?? "SeekToPlaybackPosition",
+                kind: .seekToPlaybackPosition,
+                preferredInterval: command?.preferredInterval
+                    ?? client.preferredSeekInterval(forward: forward)
+            )
+        }
+        return nil
     }
 
     /// Prefers a command identifier reported by name and falls back to the
     /// stable MediaRemote number when the client does not enumerate commands.
     /// `nil` means the client positively reported that the command is disabled.
-    private func reportedCommand(
+    private static func enabledCommand(
         _ client: NowPlayingClient,
         names: [String],
         fallback: Int
@@ -460,6 +1178,107 @@ final class CommandRouter: NSObject {
             }
         }
         return client.supportsCommand(identifier: fallback) == false ? nil : fallback
+    }
+
+    private static func command(_ identifier: Int, client: NowPlayingClient) -> NowPlayingCommand? {
+        client.supportedCommands.first { $0.identifier == identifier }
+    }
+
+    private static func reportedName(_ identifier: Int, client: NowPlayingClient) -> String? {
+        command(identifier, client: client)?.name
+    }
+
+    private func pageSeekOffset(
+        for command: RoutedCommand,
+        client: NowPlayingClient?,
+        plan: MediaRemotePlan?
+    ) -> Double? {
+        switch command {
+        case .next:
+            return plan?.preferredInterval ?? client?.preferredSeekInterval(forward: true)
+        case .previous:
+            return plan?.preferredInterval ?? client?.preferredSeekInterval(forward: false)
+        case .toggle, .favorite:
+            return nil
+        }
+    }
+
+    // MARK: - Pause-all inventory
+
+    private func makeBrowserPlayers(
+        clients: [NowPlayingClient],
+        now: Date
+    ) -> [BrowserPlayer] {
+        var players: [BrowserPlayer] = []
+        for instance in bridgeRouting.activeInstances {
+            let age = now.timeIntervalSince(instance.lastUpdatedAt)
+            guard age >= -2, age <= Self.maximumBridgeInstanceAge else {
+                continue
+            }
+            for tab in instance.tabs where tab.mediaTitle != nil {
+                let client = BrowserTargetResolver.resolveClient(
+                    instance: instance,
+                    tab: tab,
+                    clients: clients,
+                    now: now
+                )
+                players.append(
+                    BrowserPlayer(instance: instance, tab: tab, client: client)
+                )
+            }
+        }
+        return players
+    }
+
+    private func pauseExclusions(for selection: BSActiveTab?) -> PauseExclusions {
+        var exclusions = PauseExclusions()
+        guard let tab = selection?.activeTab else {
+            return exclusions
+        }
+        if let bridge = tab as? BrowserBridgeTabAdapter {
+            exclusions.bridgeTabKey = "\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId)"
+            if let client = bridge.systemClient {
+                exclusions.clientIdentifiers.insert(client.sourceIdentifier)
+                if let bundle = client.effectiveBundleIdentifier {
+                    exclusions.bundleIdentifiers.insert(bundle.lowercased())
+                }
+            } else {
+                // Without a confident match the browser's client could still be
+                // this selected tab; do not pause it through MediaRemote.
+                exclusions.bundleIdentifiers.insert(
+                    bridge.bridgeBrowserBundleIdentifier.lowercased()
+                )
+            }
+        } else if let native = tab as? NowPlayingNativeTabAdapter {
+            let client = native.currentClient
+            exclusions.clientIdentifiers.insert(client.sourceIdentifier)
+            if let bundle = client.effectiveBundleIdentifier {
+                exclusions.bundleIdentifiers.insert(bundle.lowercased())
+            }
+        } else if let sonos = tab as? SonosTabAdapter {
+            exclusions.sonosKey = sonos.key()
+        }
+        return exclusions
+    }
+
+    private func playerKey(for tab: TabAdapter) -> String? {
+        if let bridge = tab as? BrowserBridgeTabAdapter {
+            return "\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId)"
+        }
+        if let native = tab as? NowPlayingNativeTabAdapter {
+            return "native#\(native.currentClient.sourceIdentifier)"
+        }
+        if let sonos = tab as? SonosTabAdapter {
+            return "sonos#\(sonos.key() ?? "")"
+        }
+        return tab.key()
+    }
+
+    private static func liveSonosTabs() -> [TabAdapter] {
+        guard UserDefaults.standard.bool(forKey: "SonosSupport") else {
+            return []
+        }
+        return SonosRoomsController.singleton.tabs
     }
 
     private func mediaRemoteBundleIdentifier(for tab: TabAdapter) -> String? {
