@@ -512,6 +512,22 @@ items:
   even when the bridge tab says paused) and by
   `testPauseAllCountsMatchedSystemClientWhenBridgeTabIsPaused` and
   `testPauseAllSkipsWhenOnlyMatchedSystemClientIsPlaying`.
+- Live browser multi-tab (2026-12-13, same Safari session): bridge tabs
+  `#10739` (Koel) and `#10743` (YouTube) were both playing. `#10739` was the
+  matched system tab at pause-all time and `#10743` was the page tab.
+  `pause-all` logged `playing=2 clients=0/0 tabs=1/0 sonos=0/0`, page-paused
+  `#10743`, and then sent the selected `#10739` system `Pause` successfully.
+  The bridge after pause-all reported `#10739` playing and `#10743` paused, so
+  the other player was paused and the selected player was not paused by
+  pause-all. MediaRemote health stayed `error=none`.
+  The immediate selected toggle returned success but `logState` still reported
+  Safari `playing=true`; MediaRemote switched its browser client to `#10743`
+  during the sequence. A subsequent toggle, when only `#10739` was playing,
+  paused it (`playing=false`). This is a browser multi-tab election race: the
+  targeted transaction elects Safari but cannot guarantee the same playing tab
+  when two tabs are active in one browser. The inventory/matcher was correct at
+  pause-all time; the immediate selected system command was not applied to the
+  selected tab.
 - Live pause-all inventory fix (2026-12-13, same Safari session): the selected
   Koel tab reported `playbackState=paused`, its matched Safari client reported
   `playing=true`, and NaviBeat was also playing. The router logged

@@ -399,19 +399,24 @@ for each dev session.
   No bridge `transport=page` command was emitted for those matched operations.
   The Safari client exposed no `LikeTrack`, so favorite reported
   `reason=unsupported` without a page fallback, and no skip interval was
-  exposed, so track switching won. The two-playing-tab/pause-all case was not
-  exercised: the bridge reported three media tabs but all bridge adapters
-  returned `isPlaying=NO` while MediaRemote reported one Safari client playing.
-  Pause-all now treats a matched system client that reports playing as a
-  playing player even when the bridge tab says paused. A live pause-all case
-  with the paused Koel bridge tab, its playing Safari client and a playing
-  NaviBeat logged `pause-all playing=2 clients=1/0 tabs=0/0 sonos=0/0` and
-  paused NaviBeat; the selected tab was excluded. The selected Safari Pause
-  then hit a stale MediaRemote election to NaviBeat, reported as
-  `The target application was not elected within 1000 milliseconds (elected:
-  app.navibeat.NaviBeatApp)`; that is a session election limitation, not the
-  inventory. The full browser two-tab check still needs a second actually
-  playing browser tab.
+  exposed, so track switching won. A live pause-all case with the paused Koel
+  bridge tab, its playing Safari client and a playing NaviBeat logged
+  `pause-all playing=2 clients=1/0 tabs=0/0 sonos=0/0` and paused NaviBeat; the
+  selected tab was excluded. That proves a matched system client counts even
+  when the bridge tab says paused.
+- Browser multi-tab (2026-12-13, same session): Koel `#10739` and YouTube
+  `#10743` were both playing. With Koel matched at pause-all time and YouTube
+  page-owned, `pause-all` logged
+  `playing=2 clients=0/0 tabs=1/0 sonos=0/0`, page-paused YouTube, excluded
+  Koel, and sent the selected Koel system `Pause` successfully. The bridge after
+  pause-all reported Koel playing and YouTube paused, so the other player was
+  paused and the selected player was not paused by pause-all. MediaRemote
+  health stayed `error=none`. The immediate selected toggle returned success
+  but `logState` still reported Safari `playing=true`; MediaRemote switched its
+  browser client to YouTube during the sequence. A subsequent toggle on Koel
+  alone paused it. This is a browser multi-tab election race, not a pause-all
+  inventory failure: the target transaction elects Safari but cannot guarantee
+  the same playing tab when two tabs are active in one browser.
 
 ## Known limitations
 
