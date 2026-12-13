@@ -184,13 +184,28 @@ same window with `window.postMessage`:
 {
   source: "beardie-nowplaying",
   type: "mediaSessionMetadata",
-  metadata: { title, artist, album, artworkURLs }
+  metadata: {
+    title,
+    artist,
+    album,
+    artworkURLs,
+    playbackState: "playing" | "paused" | "none" | null
+  }
 }
 ```
 
 The content script prefers this message, then direct
 `navigator.mediaSession.metadata`, then `document.title`. Each field falls back
 independently, so a missing system artist does not discard a page title.
+
+`playbackState` is now bridged for the same reason: Safari's isolated content
+script does not see the page's Media Session state. The shim reads
+`navigator.mediaSession.playbackState`; the signature and poll include it.
+When the content script has no usable `<audio>/<video>` element, it uses this
+bridged state instead of the isolated world's `navigator.mediaSession`; an
+explicit bridged `playing` also wins over a stale paused element. When an
+element is available, the element's `paused`/`ended` state remains the normal
+path.
 
 Update mechanics:
 
@@ -202,8 +217,12 @@ Update mechanics:
   `beardie-nowplaying-metadata-request` DOM event, so metadata set before the
   content script started is not lost;
 - messages whose `event.source` is another window are ignored;
-- a metadata change schedules the normal `mediaState` publish, so the bridge
-  state refreshes without waiting for a media element event.
+- a metadata or playback-state change schedules the normal `mediaState`
+  publish, so the bridge state refreshes without waiting for a media element
+  event;
+- `content.js` recursively scans open shadow roots for `audio`/`video` elements
+  and attaches the media event listeners inside discovered roots. Closed
+  shadow roots remain inaccessible; they must not be guessed or traversed.
 
 Chrome declares the MAIN-world script in `chrome/manifest.json`. Safari
 registers the same file from the background with

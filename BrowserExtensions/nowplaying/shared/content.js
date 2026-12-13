@@ -13,9 +13,50 @@
   const METADATA_TYPE = "mediaSessionMetadata";
   const METADATA_REQUEST_EVENT = "beardie-nowplaying-metadata-request";
   let bridgedMetadata = null;
+  let bridgedPlaybackState = null;
+  const OBSERVED_ROOTS = new WeakSet();
+  const MEDIA_EVENTS = [
+    "play",
+    "pause",
+    "ended",
+    "loadedmetadata",
+    "durationchange",
+    "seeked",
+    "ratechange",
+    "volumechange"
+  ];
+
+  function attachStateListeners(root) {
+    if (!root || typeof root.addEventListener !== "function" || OBSERVED_ROOTS.has(root)) {
+      return;
+    }
+    OBSERVED_ROOTS.add(root);
+    MEDIA_EVENTS.forEach((eventName) => {
+      root.addEventListener(eventName, scheduleState, true);
+    });
+    if (root === document) {
+      document.addEventListener("visibilitychange", scheduleState, true);
+    }
+  }
+
+  function mediaElementsIn(root, result) {
+    if (!root || typeof root.querySelectorAll !== "function") {
+      return result;
+    }
+    result.push(...root.querySelectorAll("audio, video"));
+    if (root !== document) {
+      attachStateListeners(root);
+    }
+    for (const host of root.querySelectorAll("*")) {
+      if (host.shadowRoot) {
+        mediaElementsIn(host.shadowRoot, result);
+      }
+    }
+    return result;
+  }
 
   function mediaElements() {
-    return Array.from(document.querySelectorAll("audio, video"));
+    return mediaElementsIn(document, []);
   }
 
   function primaryMediaElement() {
@@ -57,10 +98,19 @@
     const artworkURLs = Array.isArray(value.artworkURLs)
       ? value.artworkURLs.filter((url) => typeof url === "string" && url)
       : [];
-    if (!title && !artist && !album && artworkURLs.length === 0) {
+    const playbackState = value.playbackState === "playing" || value.playbackState === "paused"
+      ? value.playbackState
+      : null;
+    if (!title && !artist && !album && artworkURLs.length === 0 && !playbackState) {
       return null;
     }
-    return { title: title, artist: artist, album: album, artworkURLs: artworkURLs };
+    return {
+      title: title,
+      artist: artist,
+      album: album,
+      artworkURLs: artworkURLs,
+      playbackState: playbackState
+    };
   }
 
   function metadata() {
@@ -90,9 +140,24 @@
       return null;
     }
     const data = metadata();
-    const playing = element
-      ? (!element.paused && !element.ended)
-      : (session.playbackState === "playing");
+    const elementPlaying = element ? (!element.paused && !element.ended) : false;
+    const isolatedSessionPlaying = Boolean(
+      session && session.playbackState === "playing"
+    );
+    // The MAIN-world shim is the only reliable view of the page's Media
+    // Session in Safari. Prefer an explicit bridged "playing"; when there is
+    // no usable media element, use the bridged paused/playing state instead of
+    // the isolated world's separate Media Session.
+    let playing;
+    if (bridgedPlaybackState === "playing") {
+      playing = true;
+    } else if (element) {
+      playing = elementPlaying;
+    } else if (bridgedPlaybackState === "paused") {
+      playing = false;
+    } else {
+      playing = isolatedSessionPlaying;
+    }
     return {
       title: data.title,
       artist: data.artist,
@@ -127,10 +192,7 @@
     sendTimer = setTimeout(sendState, 200);
   }
 
-  ["play", "pause", "ended", "loadedmetadata", "durationchange", "seeked", "ratechange", "volumechange"].forEach(
-    (eventName) => document.addEventListener(eventName, scheduleState, true)
-  );
-  document.addEventListener("visibilitychange", scheduleState, true);
+  attachStateListeners(document);
 
   window.addEventListener("message", function (event) {
     if (!event || (event.source && event.source !== window)) {
@@ -145,6 +207,7 @@
       return;
     }
     bridgedMetadata = next;
+    bridgedPlaybackState = next ? next.playbackState : null;
     scheduleState();
   });
 

@@ -58,7 +58,7 @@ and artwork per field:
 | album | system album, else page album | page album |
 | progress | system elapsed/duration when both are usable, else page position/duration | page position/duration |
 | artwork | system artwork file URL when available, else page `artworkURLs.first` | page `artworkURLs.first` |
-| playback and selection | bridge `playbackState` (unchanged) | bridge `playbackState` (unchanged) |
+| playback and selection | bridge `playbackState` (now from an element, or the bridged page Media Session when no element) | bridge `playbackState` (same sources) |
 
 Matching rules:
 
@@ -503,6 +503,11 @@ items:
   call, a missing live client → page, an unchanged post-toggle state → one page
   retry, an unchanged page result → `false`, and an unchanged post-pause state
   → page pause. The suite is 116 tests.
+- Browser playback-state bridge (2026-12-13): `node --test
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 3/3:
+  bridged `playbackState=playing` with no element, an open shadow-root media
+  element, and the MAIN-world shim publishing playbackState with metadata.
+  Swift tests remain 116/116.
 - Live command-time validation (2026-12-13, one media tab): after rebuilding
   and re-registering the signed worktree appex, the Koel tab logged
   `client-check selected=...#13050|com.apple.Safari#82537 current=...
@@ -597,6 +602,12 @@ items:
 - Two tabs with identical metadata are still resolved fail-closed when the
   resolver is used; Raise/Hide follows the existing selection, so the user can
   explicitly choose one in the menu.
+- Browser playback state is still page-sourced. `mediasession-main.js` now
+  bridges `navigator.mediaSession.playbackState` and `content.js` scans open
+  shadow roots, but a page that hides its element in a closed shadow root and
+  does not publish a usable Media Session playback state remains unobservable.
+  A system-first playback-state fallback is not implemented yet; live evidence
+  showed the matched Safari client also reported paused in that case.
 - System First metadata, artwork and commands apply whenever the current
   browser tab or native player is confidently identified with a MediaRemote
   client, regardless of whether it is playing, paused or stopped. Paused

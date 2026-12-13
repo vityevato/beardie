@@ -57,6 +57,19 @@
     // handlers and the content script reports that the command is unsupported.
   }
 
+  function readPlaybackState() {
+    try {
+      const session = navigator.mediaSession;
+      const state = session && session.playbackState;
+      if (state === "playing" || state === "paused" || state === "none") {
+        return state;
+      }
+    } catch (_) {
+      // A locked-down mediaSession object has no readable playback state.
+    }
+    return null;
+  }
+
   function readMetadata() {
     let data = null;
     try {
@@ -65,8 +78,15 @@
     } catch (_) {
       data = null;
     }
+    const playbackState = readPlaybackState();
     if (!data) {
-      return { title: null, artist: null, album: null, artworkURLs: [] };
+      return {
+        title: null,
+        artist: null,
+        album: null,
+        artworkURLs: [],
+        playbackState: playbackState
+      };
     }
 
     function cleanText(value) {
@@ -92,7 +112,8 @@
       title: cleanText(data.title),
       artist: cleanText(data.artist),
       album: cleanText(data.album),
-      artworkURLs: artworkURLs
+      artworkURLs: artworkURLs,
+      playbackState: playbackState
     };
   }
 
@@ -101,7 +122,8 @@
       metadata.title,
       metadata.artist,
       metadata.album,
-      metadata.artworkURLs
+      metadata.artworkURLs,
+      metadata.playbackState
     ]);
   }
 
