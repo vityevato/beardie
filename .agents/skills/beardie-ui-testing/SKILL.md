@@ -156,6 +156,14 @@ It exits 0 for identical images and 1 for a pixel difference. Treat the result a
 
 If local reference captures exist, the historical MASShortcut baseline is `.tmp/ui-screenshots/before/shortcuts-pane.png` and the current `RecorderCocoa` UI is in `.tmp/ui-screenshots/after/shortcuts-pane.png`. These are local artifacts and may be absent; when they are missing, capture the current pane and use it as the reference. They are not pixel-perfect targets.
 
+Once the screenshots and accessibility files are collected, delete the temporary UI-test DerivedData so the build does not leave another Safari extension copy:
+
+```sh
+rm -rf .tmp/ui-tests/DerivedData
+```
+
+Use the current `-derivedDataPath` when it differs. Keep `.tmp/ui-screenshots/` only while the captures are evidence for the task.
+
 ## Accessibility identifiers
 
 The Shortcuts recorders expose stable identifiers:
