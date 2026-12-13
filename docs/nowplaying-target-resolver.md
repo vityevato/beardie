@@ -504,18 +504,27 @@ items:
   retry, an unchanged page result → `false`, and an unchanged post-pause state
   → page pause. The suite is 116 tests.
 - Browser playback-state bridge (2026-12-13): `node --test
-  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 3/3:
-  bridged `playbackState=playing` with no element, an open shadow-root media
-  element, and the MAIN-world shim publishing playbackState with metadata.
-  Swift tests remain 116/116.
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 7/7:
+  bridged playing with no element, hidden unloaded elements, page activity,
+  open shadow-root media, shim playbackState, detached media and Web Audio
+  buffer sources. Swift tests remain 116/116.
 - Live playback-state verification (2026-12-13, Koel reloaded with the rebuilt
-  appex): Koel tab `#307` reported `playbackState = "playing"`,
-  `position = 30.638260748663296`, `duration = 227.66933333333333`; the matched
-  Safari client reported `isPlaying = true`, `playbackRate = 1`,
-  `duration = 227.66933333333333`, `elapsedTime = 86.789908170700073`,
-  `title = "Taeko Ohnuki - Law of Nature"`. The second tab `#132`
-  (`Kolobok 2`) was paused (`position = 1.8046`, `duration = 81.441`), so the
-  multi-tab pause-all was not run.
+  appex): after the visibility/activity fix, Koel tab `#6063` reported
+  `playbackState = "playing"`, `position = 1.1597012906607354`,
+  `duration = 200.09795918367348`; the page showed
+  `navigator.mediaSession.playbackState = "playing"` and its hidden audio
+  element was `paused=false`, `currentTime > 0`, `duration > 0`,
+  `readyState=4`, `volume=1`.
+- Live multi-tab pause-all (2026-12-13): with Koel `#6063` and YouTube `#6061`
+  both playing, `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`; the
+  other YouTube tab was page-paused and the selected Koel tab was excluded.
+  The selected toggle then logged
+  `transport=system skipped reason=client-mismatch selected=...#6063 ...
+  current=...#6061|YouTube...|playing=false; trying page`, followed by
+  `transport=page command=toggle target=...#6063 offset=default result=false`.
+  Koel remained playing while YouTube paused. The playback-state fix passed;
+  the page-command transport to the selected tab failed. No cleanup was
+  performed.
 - Live command-time validation (2026-12-13, one media tab): after rebuilding
   and re-registering the signed worktree appex, the Koel tab logged
   `client-check selected=...#13050|com.apple.Safari#82537 current=...

@@ -14,6 +14,7 @@
   const METADATA_REQUEST_EVENT = "beardie-nowplaying-metadata-request";
   let bridgedMetadata = null;
   let bridgedPlaybackState = null;
+  let bridgedAudioActivity = null;
   const OBSERVED_ROOTS = new WeakSet();
   const MEDIA_EVENTS = [
     "play",
@@ -59,8 +60,21 @@
     return mediaElementsIn(document, []);
   }
 
+  function mediaElementIsUsable(element) {
+    if (!element || element.ended) {
+      return false;
+    }
+    if (Number.isFinite(element.duration) && element.duration > 0) {
+      return true;
+    }
+    if (Number.isFinite(element.currentTime) && element.currentTime > 0) {
+      return true;
+    }
+    return element.readyState >= 2;
+  }
+
   function primaryMediaElement() {
-    const elements = mediaElements();
+    const elements = mediaElements().filter(mediaElementIsUsable);
     if (elements.length === 0) {
       return null;
     }
@@ -101,7 +115,14 @@
     const playbackState = value.playbackState === "playing" || value.playbackState === "paused"
       ? value.playbackState
       : null;
-    if (!title && !artist && !album && artworkURLs.length === 0 && !playbackState) {
+    const audioActivity = value.audioActivity && typeof value.audioActivity === "object"
+      ? {
+          playing: Boolean(value.audioActivity.playing),
+          mediaCount: Number(value.audioActivity.mediaCount) || 0,
+          webAudioCount: Number(value.audioActivity.webAudioCount) || 0
+        }
+      : null;
+    if (!title && !artist && !album && artworkURLs.length === 0 && !playbackState && !audioActivity) {
       return null;
     }
     return {
@@ -109,7 +130,8 @@
       artist: artist,
       album: album,
       artworkURLs: artworkURLs,
-      playbackState: playbackState
+      playbackState: playbackState,
+      audioActivity: audioActivity
     };
   }
 
@@ -141,15 +163,18 @@
     }
     const data = metadata();
     const elementPlaying = element ? (!element.paused && !element.ended) : false;
+    const audioActivityPlaying = Boolean(
+      bridgedAudioActivity && bridgedAudioActivity.playing
+    );
     const isolatedSessionPlaying = Boolean(
       session && session.playbackState === "playing"
     );
     // The MAIN-world shim is the only reliable view of the page's Media
     // Session in Safari. Prefer an explicit bridged "playing"; when there is
-    // no usable media element, use the bridged paused/playing state instead of
-    // the isolated world's separate Media Session.
+    // no usable media element, use the bridged page state. Actual audio
+    // activity from detached media or Web Audio is another positive signal.
     let playing;
-    if (bridgedPlaybackState === "playing") {
+    if (bridgedPlaybackState === "playing" || audioActivityPlaying) {
       playing = true;
     } else if (element) {
       playing = elementPlaying;
@@ -208,6 +233,7 @@
     }
     bridgedMetadata = next;
     bridgedPlaybackState = next ? next.playbackState : null;
+    bridgedAudioActivity = next ? next.audioActivity : null;
     scheduleState();
   });
 

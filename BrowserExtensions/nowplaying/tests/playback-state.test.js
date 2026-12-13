@@ -158,6 +158,72 @@ test("bridged Media Session playbackState=playing wins with no media element", a
   assert.equal(state.position, null);
 });
 
+test("hidden unloaded audio element does not count as playing", async () => {
+  const hidden = makeElement({ paused: false, currentTime: 0, duration: null });
+  hidden.readyState = 0;
+  hidden.volume = 0;
+  hidden.className = "hidden";
+  hidden.id = "audio-player";
+
+  const content = loadContent({
+    configureDocument(documentRoot) {
+      documentRoot.querySelectorAll = (selector) => {
+        if (selector === "audio, video") {
+          return [hidden];
+        }
+        return [];
+      };
+    },
+  });
+
+  content.postBridgedMetadata({
+    title: "Sargasso Sea",
+    artist: "Taeko Ohnuki",
+    album: "Sunshower",
+    artworkURLs: [],
+    playbackState: "paused",
+    audioActivity: { playing: false, mediaCount: 0, webAudioCount: 0 }
+  });
+  await waitForState();
+
+  const state = content.messages.at(-1).state;
+  assert.equal(state.playbackState, "paused");
+  assert.equal(state.position, null);
+  assert.equal(state.duration, null);
+});
+
+test("page audio activity reports playing even when Media Session is paused", async () => {
+  const hidden = makeElement({ paused: false, currentTime: 0, duration: null });
+  hidden.readyState = 0;
+  hidden.volume = 0;
+  hidden.className = "hidden";
+  hidden.id = "audio-player";
+
+  const content = loadContent({
+    configureDocument(documentRoot) {
+      documentRoot.querySelectorAll = (selector) => {
+        if (selector === "audio, video") {
+          return [hidden];
+        }
+        return [];
+      };
+    },
+  });
+
+  content.postBridgedMetadata({
+    title: "Sargasso Sea",
+    artist: "Taeko Ohnuki",
+    album: "Sunshower",
+    artworkURLs: [],
+    playbackState: "paused",
+    audioActivity: { playing: true, mediaCount: 1, webAudioCount: 0 }
+  });
+  await waitForState();
+
+  const state = content.messages.at(-1).state;
+  assert.equal(state.playbackState, "playing");
+});
+
 test("open shadow-root media element is discovered and reports playing", () => {
   const audio = makeElement({ paused: false, currentTime: 42, duration: 180 });
   const shadowRoot = makeRoot({ media: [audio] });
@@ -232,4 +298,122 @@ test("main-world shim publishes Media Session playbackState with metadata", () =
   assert.equal(payload.type, "mediaSessionMetadata");
   assert.equal(payload.metadata.playbackState, "playing");
   assert.equal(payload.metadata.title, "Koen");
+});
+
+function loadShimGlobals(extraGlobals = {}) {
+  const messages = [];
+  const documentRoot = makeRoot();
+  const windowMock = {
+    __beardieNowPlayingMainShim: undefined,
+    postMessage(message) {
+      messages.push(message);
+    },
+    addEventListener() {},
+    ...extraGlobals.window,
+  };
+  const sandbox = {
+    console,
+    document: documentRoot,
+    navigator: {
+      mediaSession: {
+        metadata: {
+          title: "Koen",
+          artist: "Artist",
+          album: "Album",
+          artwork: [],
+        },
+        playbackState: "paused",
+      },
+    },
+    window: windowMock,
+    CustomEvent: FakeEvent,
+    setInterval() {
+      return 0;
+    },
+    ...extraGlobals.globals,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(shimSource, sandbox);
+  return { messages, sandbox, windowMock };
+}
+
+test("main-world shim tracks detached media play/pause activity", () => {
+  class FakeMedia extends EventTarget {
+    constructor() {
+      super();
+      this.paused = true;
+      this.ended = false;
+      this.readyState = 0;
+      this.currentTime = 0;
+      this.duration = NaN;
+      this.volume = 1;
+      this.muted = false;
+    }
+
+    play() {
+      this.paused = false;
+      this.ended = false;
+      this.readyState = 4;
+      this.currentTime = 1;
+      this.duration = 100;
+    }
+
+    pause() {
+      this.paused = true;
+    }
+  }
+
+  const { messages } = loadShimGlobals({
+    globals: { HTMLMediaElement: FakeMedia, EventTarget, Event },
+  });
+  const element = new FakeMedia();
+  element.play();
+  element.dispatchEvent(new Event("playing"));
+
+  const playingPayload = messages.at(-1);
+  assert.equal(playingPayload.metadata.audioActivity.playing, true);
+  assert.equal(playingPayload.metadata.audioActivity.mediaCount, 1);
+
+  element.pause();
+  const pausedPayload = messages.at(-1);
+  assert.equal(pausedPayload.metadata.audioActivity.playing, false);
+});
+
+test("main-world shim tracks Web Audio buffer sources", () => {
+  class FakeSource extends EventTarget {
+    start() {
+      this.started = true;
+    }
+
+    stop() {
+      this.stopped = true;
+    }
+  }
+
+  class FakeAudioContext {
+    constructor() {
+      this.state = "running";
+      this.sampleRate = 44100;
+    }
+
+    createBufferSource() {
+      return new FakeSource();
+    }
+  }
+
+  const { messages } = loadShimGlobals({
+    globals: { AudioContext: FakeAudioContext, EventTarget, Event },
+    window: { AudioContext: FakeAudioContext },
+  });
+  const context = new FakeAudioContext();
+  const source = context.createBufferSource();
+  source.start();
+
+  const playingPayload = messages.at(-1);
+  assert.equal(playingPayload.metadata.audioActivity.playing, true);
+  assert.equal(playingPayload.metadata.audioActivity.webAudioCount, 1);
+
+  source.stop();
+  const stoppedPayload = messages.at(-1);
+  assert.equal(stoppedPayload.metadata.audioActivity.playing, false);
 });

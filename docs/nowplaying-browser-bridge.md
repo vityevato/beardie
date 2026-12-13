@@ -205,7 +205,21 @@ When the content script has no usable `<audio>/<video>` element, it uses this
 bridged state instead of the isolated world's `navigator.mediaSession`; an
 explicit bridged `playing` also wins over a stale paused element. When an
 element is available, the element's `paused`/`ended` state remains the normal
-path.
+path after the viability guard.
+
+The MAIN shim also tracks actual audio activity at document start:
+
+- wraps `HTMLMediaElement.prototype.play`/`pause` and attaches
+  `playing`/`pause`/`ended`/`emptied` listeners, so detached `new Audio()`
+  elements are visible even when they are not in the document;
+- wraps `AudioContext.prototype.createBufferSource` and tracks active
+  `AudioBufferSourceNode.start`/`stop`/`ended` and context state, so Web Audio
+  playback is visible even without a media element;
+- publishes `audioActivity: { playing, mediaCount, webAudioCount,
+  contextStates }` with metadata. The content script treats an explicit
+  `playing` or active audio activity as playing, but ignores elements with
+  `readyState < 2`, no duration and `currentTime === 0` (the hidden unloaded
+  element case).
 
 Update mechanics:
 
@@ -451,17 +465,28 @@ for each dev session.
   the full two-playing-tab pause-all check remains pending. The validation path
   is unit-tested (116 tests).
 - Browser playback-state bridge (2026-12-13): `node --test
-  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 3/3:
-  bridged `playbackState=playing` with no element, an open shadow-root media
-  element, and the MAIN-world shim publishing playbackState with metadata.
+  BrowserExtensions/nowplaying/tests/playback-state.test.js` passes 7/7:
+  bridged `playbackState=playing` with no element, hidden unloaded element
+  handling, page audio activity, open shadow-root media, MAIN-world shim
+  playbackState, detached media activity and Web Audio buffer sources.
   After reloading Koel with the rebuilt appex, the bridge reported
-  `state ... media=2 [Kolobok 2 by neuro_stas | Law of Nature ♫ Koel by
-  unknown]`; Koel tab `#307` had `playbackState = "playing"`,
-  `position = 30.638260748663296`, `duration = 227.66933333333333`. Its matched
-  Safari client had `isPlaying = true`, `playbackRate = 1`,
-  `elapsedTime = 86.789908170700073`. The other tab `#132` (`Kolobok 2`) was
-  paused (`position = 1.8046`, `duration = 81.441`), so the multi-tab
-  pause-all was not run.
+  `state ... media=2 [YouTube | Sicker by Niniola]`; Koel tab `#6063` had
+  `playbackState = "playing"`, `position = 1.1597012906607354`,
+  `duration = 200.09795918367348`; its page showed
+  `mediaSession.playbackState = "playing"` and the hidden `audio#audio-player`
+  was `paused=false`, `currentTime > 0`, `duration > 0`, `readyState=4`,
+  `volume=1`.
+- Live multi-tab pause-all attempt after the playback fix: with Koel
+  `#6063` and YouTube `#6061` both playing, the selected Koel toggle logged
+  `pause-all playing=2 clients=0/0 tabs=1/0 sonos=0/0`; the other YouTube tab
+  was page-paused and the selected Koel tab was excluded. The selected toggle
+  then logged
+  `transport=system skipped reason=client-mismatch selected=...#6063 ...
+  current=...#6061|YouTube...|playing=false; trying page`, followed by
+  `transport=page command=toggle target=...#6063 offset=default result=false`.
+  Koel remained playing while YouTube was paused; the page-toggle transport
+  could not reach the selected tab. This is a command-transport limitation,
+  not a playback-state classification failure.
 
 ## Known limitations
 

@@ -31,6 +31,164 @@
   const handlers = Object.create(null);
   let lastMetadataSignature = null;
 
+  // Actual audio activity is not limited to elements returned by
+  // document.querySelectorAll: players create detached Audio objects and
+  // Web Audio buffer sources. These hooks run at document_start in the page
+  // world, before the player creates its source.
+  const activeMediaElements = new Set();
+  const activeWebAudioSources = new Set();
+  const observedMediaElements = new WeakSet();
+  const observedAudioContexts = new Set();
+  let mediaActivityHooksInstalled = false;
+
+  function mediaElementIsActive(element) {
+    if (!element || element.paused || element.ended) {
+      return false;
+    }
+    return element.readyState >= 2 || element.currentTime > 0;
+  }
+
+  function audioActivitySnapshot() {
+    return {
+      playing: activeMediaElements.size > 0 || activeWebAudioSources.size > 0,
+      mediaCount: activeMediaElements.size,
+      webAudioCount: activeWebAudioSources.size,
+      contextStates: Array.from(observedAudioContexts).map((context) => context.state)
+    };
+  }
+
+  function publishActivity() {
+    publishMetadata(true);
+  }
+
+  function attachMediaElement(element) {
+    if (!element || observedMediaElements.has(element)) {
+      return;
+    }
+    observedMediaElements.add(element);
+    const update = () => {
+      if (mediaElementIsActive(element)) {
+        activeMediaElements.add(element);
+      } else {
+        activeMediaElements.delete(element);
+      }
+      publishActivity();
+    };
+    ["playing", "pause", "ended", "emptied"].forEach((eventName) => {
+      element.addEventListener(eventName, update);
+    });
+    update();
+  }
+
+  function scanMediaElements() {
+    try {
+      if (!document || typeof document.querySelectorAll !== "function") {
+        return;
+      }
+      document.querySelectorAll("audio, video").forEach(attachMediaElement);
+    } catch (_) {
+      // A partially constructed document must not break metadata publishing.
+    }
+  }
+
+  function observeAudioContext(context) {
+    if (!context || observedAudioContexts.has(context)) {
+      return;
+    }
+    observedAudioContexts.add(context);
+    if (typeof context.addEventListener === "function") {
+      context.addEventListener("statechange", publishActivity);
+    }
+    publishActivity();
+  }
+
+  function installMediaActivityHooks() {
+    if (mediaActivityHooksInstalled) {
+      return;
+    }
+    mediaActivityHooksInstalled = true;
+
+    try {
+      if (typeof HTMLMediaElement !== "undefined" && HTMLMediaElement.prototype) {
+        const prototype = HTMLMediaElement.prototype;
+        if (typeof prototype.play === "function") {
+          const originalPlay = prototype.play;
+          prototype.play = function () {
+            attachMediaElement(this);
+            const result = originalPlay.apply(this, arguments);
+            if (result && typeof result.then === "function") {
+              result.then(
+                () => {
+                  if (mediaElementIsActive(this)) {
+                    activeMediaElements.add(this);
+                    publishActivity();
+                  }
+                },
+                () => {}
+              );
+            }
+            return result;
+          };
+        }
+        if (typeof prototype.pause === "function") {
+          const originalPause = prototype.pause;
+          prototype.pause = function () {
+            const result = originalPause.apply(this, arguments);
+            activeMediaElements.delete(this);
+            publishActivity();
+            return result;
+          };
+        }
+      }
+    } catch (_) {
+      // A locked-down HTMLMediaElement prototype is not fatal.
+    }
+
+    try {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (Context && Context.prototype &&
+          typeof Context.prototype.createBufferSource === "function" &&
+          !Context.prototype.__beardieActivityHooked) {
+        const prototype = Context.prototype;
+        const originalCreateBufferSource = prototype.createBufferSource;
+        prototype.createBufferSource = function () {
+          const source = originalCreateBufferSource.apply(this, arguments);
+          observeAudioContext(this);
+          if (source && typeof source.start === "function") {
+            let started = false;
+            const originalStart = source.start;
+            const originalStop = source.stop;
+            source.start = function () {
+              if (!started) {
+                started = true;
+                activeWebAudioSources.add(source);
+                publishActivity();
+              }
+              return originalStart.apply(this, arguments);
+            };
+            if (typeof originalStop === "function") {
+              source.stop = function () {
+                activeWebAudioSources.delete(source);
+                publishActivity();
+                return originalStop.apply(this, arguments);
+              };
+            }
+            if (typeof source.addEventListener === "function") {
+              source.addEventListener("ended", () => {
+                activeWebAudioSources.delete(source);
+                publishActivity();
+              });
+            }
+          }
+          return source;
+        };
+        prototype.__beardieActivityHooked = true;
+      }
+    } catch (_) {
+      // Web Audio can be unavailable or locked down.
+    }
+  }
+
   function remember(action, handler) {
     if (typeof handler === "function") {
       handlers[action] = handler;
@@ -85,7 +243,8 @@
         artist: null,
         album: null,
         artworkURLs: [],
-        playbackState: playbackState
+        playbackState: playbackState,
+        audioActivity: audioActivitySnapshot()
       };
     }
 
@@ -113,7 +272,8 @@
       artist: cleanText(data.artist),
       album: cleanText(data.album),
       artworkURLs: artworkURLs,
-      playbackState: playbackState
+      playbackState: playbackState,
+      audioActivity: audioActivitySnapshot()
     };
   }
 
@@ -123,11 +283,13 @@
       metadata.artist,
       metadata.album,
       metadata.artworkURLs,
-      metadata.playbackState
+      metadata.playbackState,
+      metadata.audioActivity
     ]);
   }
 
   function publishMetadata(force) {
+    scanMediaElements();
     const metadata = readMetadata();
     const signature = metadataSignature(metadata);
     if (!force && signature === lastMetadataSignature) {
@@ -195,6 +357,7 @@
     }
   }
 
+  installMediaActivityHooks();
   hookMetadataSetter();
 
   // A page can replace or mutate metadata without going through the setter
