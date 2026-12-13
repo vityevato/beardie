@@ -864,6 +864,72 @@ final class CommandRouterTests: XCTestCase {
         XCTAssertTrue(bridge.commands.isEmpty)
     }
 
+    func testPauseAllCountsMatchedSystemClientWhenBridgeTabIsPaused() {
+        let routing = FakeRouting()
+        let bridge = FakeBridgeRouting()
+        bridge.instances = [makeBridgeInstance(tabId: 9, playing: false)]
+        bridge.activeInstanceIDs = ["safari-2"]
+        let selected = makeClient(isPlaying: true)
+        let browserClient = makeClient(
+            isPlaying: true,
+            bundleIdentifier: "com.apple.Safari",
+            sourceIdentifier: "com.apple.Safari#9",
+            supportedCommands: [
+                NowPlayingCommand(identifier: 1, name: "Pause", enabled: true)
+            ]
+        )
+        routing.clientList = [selected, browserClient]
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+        let selection = makeSelection(client: selected)
+
+        XCTAssertTrue(router.performToggle(with: selection))
+        // The bridge tab says paused, but its matched system client is
+        // playing, so it is part of the pause-all inventory and gets a
+        // targeted Pause before the selected toggle.
+        XCTAssertEqual(routing.commands.map(\.identifier), [1, 2])
+        XCTAssertEqual(
+            routing.commands.map(\.bundle),
+            ["com.apple.Safari", "test.player"]
+        )
+        XCTAssertTrue(bridge.commands.isEmpty)
+    }
+
+    func testPauseAllSkipsWhenOnlyMatchedSystemClientIsPlaying() throws {
+        let routing = FakeRouting()
+        let bridge = FakeBridgeRouting()
+        let instance = makeBridgeInstance(tabId: 9, playing: false)
+        let tab = try XCTUnwrap(instance.tabs.first)
+        let client = makeClient(
+            isPlaying: true,
+            bundleIdentifier: "com.apple.Safari",
+            sourceIdentifier: "com.apple.Safari#9"
+        )
+        bridge.instances = [instance]
+        bridge.activeInstanceIDs = ["safari-2"]
+        routing.clientList = [client]
+        let adapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: tab,
+            systemClient: client
+        )
+        let selection = makeSelection(adapter: adapter)
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: bridge,
+            sonosTabs: { [] }
+        )
+
+        XCTAssertTrue(router.performToggle(with: selection))
+        // One playing player is the selected one; pause-all must not send a
+        // second Pause or a page pause.
+        XCTAssertEqual(routing.commands.map(\.identifier), [2])
+        XCTAssertTrue(bridge.commands.isEmpty)
+    }
+
     func testPauseAllFallsBackToPageWhenMatchedClientPauseFails() {
         let routing = FakeRouting()
         routing.failingCommands = [1]

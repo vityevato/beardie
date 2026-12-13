@@ -386,7 +386,7 @@ for each dev session.
   notification (`source=tiff bytes=1003430 output=jpeg bytes=83255`) with no
   `UNErrorDomain` 101. Paused System First matching is covered by unit tests;
   live paused verification is pending the user shortcut on the current build.
-- System First commands (2026-12-13): `BeardieTests` 108/108. The command
+- System First commands (2026-12-13): `BeardieTests` 110/110. The command
   router now tries the matched system client before the bridge for toggle,
   play/pause, next/previous and favorite, in any playback state. The
   `offset` field carries the client's preferred skip interval to the page
@@ -402,6 +402,16 @@ for each dev session.
   exposed, so track switching won. The two-playing-tab/pause-all case was not
   exercised: the bridge reported three media tabs but all bridge adapters
   returned `isPlaying=NO` while MediaRemote reported one Safari client playing.
+  Pause-all now treats a matched system client that reports playing as a
+  playing player even when the bridge tab says paused. A live pause-all case
+  with the paused Koel bridge tab, its playing Safari client and a playing
+  NaviBeat logged `pause-all playing=2 clients=1/0 tabs=0/0 sonos=0/0` and
+  paused NaviBeat; the selected tab was excluded. The selected Safari Pause
+  then hit a stale MediaRemote election to NaviBeat, reported as
+  `The target application was not elected within 1000 milliseconds (elected:
+  app.navibeat.NaviBeatApp)`; that is a session election limitation, not the
+  inventory. The full browser two-tab check still needs a second actually
+  playing browser tab.
 
 ## Known limitations
 

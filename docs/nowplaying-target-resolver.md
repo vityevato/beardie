@@ -173,7 +173,9 @@ at least two players are playing.
 
 The playing-player count combines:
 
-- bridge tabs with `playbackState = playing`;
+- bridge tabs that report `playbackState = playing`, or that are matched to a
+  MediaRemote client that reports playing; either source is enough, so a
+  stale page state cannot hide a player that the system says is playing;
 - native MediaRemote clients that are playing and are not browsers, helpers or
   Sonos;
 - Sonos rooms that report playing.
@@ -479,7 +481,7 @@ items:
 - YouTube/Safari: next/previous use `SkipForward` (17) / `SkipBackward` (18)
   and seek by 15 seconds.
 - System First commands and automatic pause-all (2026-12-13): clean Debug build
-  of `Beardie`; `BeardieTests` 108/108. New tests cover the options payload and
+  of `Beardie`; `BeardieTests` 110/110. New tests cover the options payload and
   preferred intervals, bridge toggle/play/pause/next/previous/favorite through
   the matched client, page fallback on no match, ambiguous/no healthy XPC or a
   failed transaction, preferred-interval page seek offsets, several media tabs
@@ -502,10 +504,27 @@ items:
   correctly reported `reason=unsupported` with no page fallback. It also
   exposed no `SkipForward`/`SkipBackward` or preferred interval, so track
   switching won and the live preferred-interval skip path was not exercised.
-  The multi-tab/pause-all check was skipped: the bridge reported three media
-  tabs, but every bridge adapter returned `isPlaying=NO` while MediaRemote
-  reported one Safari client playing, so the both-playing precondition was not
-  met.
+  The browser multi-tab check was skipped: the bridge reported
+  three media tabs, but every bridge adapter returned `isPlaying=NO` while
+  MediaRemote reported one Safari client playing, so the both-playing
+  precondition was not met. This stale-state case is now covered by the
+  pause-all inventory (a matched system client that reports playing counts
+  even when the bridge tab says paused) and by
+  `testPauseAllCountsMatchedSystemClientWhenBridgeTabIsPaused` and
+  `testPauseAllSkipsWhenOnlyMatchedSystemClientIsPlaying`.
+- Live pause-all inventory fix (2026-12-13, same Safari session): the selected
+  Koel tab reported `playbackState=paused`, its matched Safari client reported
+  `playing=true`, and NaviBeat was also playing. The router logged
+  `pause-all playing=2 clients=1/0 tabs=0/0 sonos=0/0`, paused NaviBeat with a
+  targeted MediaRemote `Pause`, and did not page-pause the selected tab. This
+  proves the matched system client now contributes to the pause-all inventory
+  despite the stale bridge state. The selected tab's own `Pause` then failed
+  because MediaRemote remained elected to NaviBeat
+  (`The target application was not elected within 1000 milliseconds (elected:
+  app.navibeat.NaviBeatApp)`), and the page fallback returned false; that is a
+  session election limitation after a manual targeted NaviBeat play, not a
+  pause-all inventory failure. The full browser multi-tab check still needs a
+  second actually-playing browser tab.
 
 ## Known limitations
 

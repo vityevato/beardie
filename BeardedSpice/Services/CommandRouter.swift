@@ -271,7 +271,13 @@ final class CommandRouter: NSObject {
         let now = Date()
         let clients = routing.clients()
         let browserPlayers = makeBrowserPlayers(clients: clients, now: now)
-        let playingBrowserTabs = browserPlayers.filter { $0.isPlaying }
+        // System First: a confident MediaRemote match is authoritative for
+        // pause-all. A stale bridge playback state must not hide a player that
+        // the system says is playing. Either source reporting "playing" keeps
+        // the player in the inventory.
+        let playingBrowserTabs = browserPlayers.filter {
+            $0.isPlaying || $0.client?.isPlaying == true
+        }
         let playingSonosTabs = sonosTabsProvider().filter { $0.isPlaying() }
         let playingClients = clients.filter { $0.isPlaying }
 

@@ -220,7 +220,7 @@ compatibility fallbacks for macOS 13–26.
   `NotificationArtworkTests` covers AVIF-to-JPEG conversion;
   `CommandRouterTests` covers the transport matrix, System First page fallback,
   preferred-interval page offsets and automatic pause-all. The suite currently
-  has 108 tests.
+  has 110 tests.
 - The shared app-side `NowPlayingArtworkStore` is used by both
   `BrowserBridgeTabAdapter` and `NowPlayingNativeTabAdapter`; native playing
   clients are prefetched during tab refresh and a selected paused client fetches
