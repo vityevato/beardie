@@ -74,6 +74,21 @@ Start with [docs/developer-architecture.md](docs/developer-architecture.md) to f
 - For UI changes, capture `before`/`after` screenshots and compare them for layout, clipping and readability; pixel-perfect similarity is not required.
 - Add stable accessibility identifiers for new UI and a capture test for every pane agents need to inspect.
 
+## Build hygiene
+
+- After a build or UI test, delete temporary DerivedData that is no longer
+  needed. Keep `.tmp` only for artifacts that are actual evidence, such as
+  screenshots, accessibility hierarchies or logs cited in the report.
+- Keep one `DerivedData/Beardie-*` directory in Xcode's DerivedData location
+  for the main checkout. Every worktree gets its own hash, so remove the
+  worktree's DerivedData when the worktree is removed. Identify it by
+  `info.plist :WorkspacePath`.
+- Remove merged worktrees promptly. Prefer `git worktree remove`; use `--force`
+  only when submodules block removal and the user approved it.
+- Stale builds register duplicate Safari web extensions
+  (`NowPlayingSafari.appex`). Before reporting or switching tasks, make sure no
+  unused build copies remain.
+
 ## Safari web extension E2E
 
 - The Safari extension cannot be tested like the Chrome one. Load
