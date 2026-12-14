@@ -95,7 +95,7 @@ it is loaded only by the XPC-side adapter runner.
 | [`TabAdapter`](../BeardedSpice/TabAdapter.h) | Common player contract: metadata, playback state, activation, tab toggle and volume hooks | `runningSBApplication`, `BSTrack` | All player adapters |
 | [`runningSBApplication`](../BeardedSpice/runningSBApplication.m) | Activation/deactivation of the owning application, KVO on `isActive`, previous-app restore | AppKit, `NSRunningApplication` | `TabAdapter` and bridge/native players |
 | [`CommandRouter`](../BeardedSpice/Services/CommandRouter.swift) | System First command routing: live-client validation, targeted MediaRemote for a matched client, bridge page fallback, post-command state verification and automatic pause-all on play/pause | `BrowserBridgeService`, `NowPlayingCoordinator`, `NowPlayingRouting`, `BrowserTargetResolver` | `BSActiveTab`, bridge/native adapters, Sonos |
-| [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
+| [`BrowserBridgeService`](../BeardedSpice/Services/BrowserBridgeService.swift) | Loopback WebSocket server, native messaging manifest, connected instances/tabs, state and command acknowledgements, one retry of orphaned `play`/`pause` page commands on reconnect | `BrowserBridgeModels`, PocketSocket, shared defaults | `BrowserBridgeTabAdapter`, `NowPlayingNativeTabs`, resolver |
 | [`BrowserBridgeTabAdapter`](../BeardedSpice/Services/BrowserBridgeTabAdapter.swift) | One bridge tab as a player; System First metadata/artwork merge, Raise/Hide, toggle, next/previous, favorite | `BrowserBridgeService`, `CommandRouter`, `TabAdapter` | AppDelegate selection, `CommandRouter` |
 | `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` and merges the matched MediaRemote metadata and artwork (System First) | `BrowserBridgeService`, `NowPlayingCoordinator`, `BrowserTargetResolver`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
 | [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata, artwork and command routing from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, `CommandRouter`, unit tests |
@@ -221,7 +221,8 @@ extension starts
   → connects to BrowserBridgeService over loopback WebSocket
   → hello + state (tabs, metadata, playback state)
   → app caches BrowserBridgeInstance/BrowserBridgeTab
-  → command (toggle/next/previous/activate/restore) → ack
+  → command (play/pause/toggle/next/previous/activate/restore) → ack
+  → disconnected play/pause retried once on same-instance hello before deadline
 ```
 
 The page side lives in `BrowserExtensions/nowplaying/`; the app side lives in
