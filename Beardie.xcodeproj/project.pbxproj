@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AA1000000000000000000001 /* BSStrategiesPreferencesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */; };
 		AA2000000000000000000001 /* ControllerRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000011 /* ControllerRegistry.swift */; };
+		AA4000000000000000000001 /* SonosTabAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4000000000000000000011 /* SonosTabAdapterTests.swift */; };
 		AA2000000000000000000002 /* ControllersPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000012 /* ControllersPaneView.swift */; };
 		AA2000000000000000000003 /* ControllersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000013 /* ControllersStore.swift */; };
 		AA2000000000000000000004 /* ControllersSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000014 /* ControllersSearchField.swift */; };
@@ -388,6 +389,7 @@
 /* Begin PBXFileReference section */
 		AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BSStrategiesPreferencesViewController.swift; sourceTree = "<group>"; };
 		AA2000000000000000000011 /* ControllerRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerRegistry.swift; sourceTree = "<group>"; };
+		AA4000000000000000000011 /* SonosTabAdapterTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SonosTabAdapterTests.swift; sourceTree = "<group>"; };
 		AA2000000000000000000012 /* ControllersPaneView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersPaneView.swift; sourceTree = "<group>"; };
 		AA2000000000000000000013 /* ControllersStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersStore.swift; sourceTree = "<group>"; };
 		AA2000000000000000000014 /* ControllersSearchField.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersSearchField.swift; sourceTree = "<group>"; };
@@ -1218,6 +1220,7 @@
 				A7F6E5D4C3B2A1908F7E6D54 /* CommandRouterTests.swift */,
 				8E33272D04E0BAE8B12EAE64 /* BrowserBridgeTests.swift */,
 				AA2000000000000000000017 /* ControllerRegistryTests.swift */,
+				AA4000000000000000000011 /* SonosTabAdapterTests.swift */,
 			);
 			path = BeardedSpiceTests;
 			sourceTree = "<group>";
@@ -2008,6 +2011,7 @@
 				F6E5D4C3B2A1908F7E6D5C43 /* CommandRouterTests.swift in Sources */,
 				5BCDA72714259BB61F49F54D /* BrowserBridgeTests.swift in Sources */,
 				AA2000000000000000000007 /* ControllerRegistryTests.swift in Sources */,
+				AA4000000000000000000001 /* SonosTabAdapterTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -91,3 +91,5 @@ Native applications are discovered through the macOS Now Playing system. They ap
 ### Supported Sonos players
 
 Beardie supports [Sonos](https://www.sonos.com/) players detected on the local network. In the `Controllers` preferences tab you can enable or disable individual Sonos rooms.
+
+When a discovered Sonos room is unreachable, player selection and pause-all poll the room with a 500 ms bound: the room is treated as not playing for pause-all, title/auto-select reads fall back to cached or neutral values, and control stays responsive instead of waiting on the Sonos network request.

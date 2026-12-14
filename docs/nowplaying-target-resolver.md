@@ -456,6 +456,37 @@ items:
 3. If toggling does not help, log out and back in or reboot; a known workaround
    is briefly disabling and re-enabling the network interface.
 
+## Bounded Sonos selection reads
+
+Player selection (`refreshTabs`), automatic pause-all and pausing a previous
+Sonos room during `updateActiveTab` call `SonosTabAdapter` synchronously. Those
+reads still poll the Sonos HTTP endpoint on every call, but each synchronous
+wait is bounded by `SonosTabAdapter.boundedRequestTimeout` (500 ms) so an
+unreachable room cannot block player selection or dispatch:
+
+- `isPlaying()` uses the live transport state when it arrives within 500 ms
+  (`playing` or `transitioning` counts as playing). On timeout or error it
+  returns `false` and logs a debug message; pause-all therefore does not count
+  that room as playing and sends it no pause command. There is no cached
+  fallback for `isPlaying()`.
+- `title()` always polls the track endpoint. A successful result updates the
+  cached track title. On timeout or error it falls back to the last known title,
+  or to the neutral display name without a track suffix when there is no cached
+  value, and logs a debug message.
+- `autoSelectable()` always polls the track endpoint. A successful result is
+  cached (`false` for a line-in home-theater source, `true` otherwise). On
+  timeout or error it falls back to the cached value, or to `false` when no
+  cached value exists, and logs a debug message.
+- `switchState()` (used by toggle/pause, including pausing the previous Sonos
+  room when switching away) bounds its wait to 500 ms, logs a debug message and
+  returns `false` on timeout. A transport state or write that arrives after the
+  deadline is ignored/cancelled, so selection returns promptly.
+
+The 500 ms bound applies to the synchronous selection/pause waits; the
+underlying Sonos URLSession request timeout remains 2 seconds in
+`SonosRoomsController`. Sonos discovery, `DisabledSonosRooms`, storage and room
+order are unchanged.
+
 ## Verification
 
 - System First metadata and artwork (2026-12-13): clean Debug build of
@@ -481,6 +512,17 @@ items:
   `groups=2 rooms=2 tabs=1 [Зал | Кухня]`; opening Controllers repeatedly
   produced at most one SSDP probe per opening and no repeated group
   notifications.
+- Sonos selection timeout fix (2026-12-14): clean Debug build; `BeardieTests`
+  151/151 including new `SonosTabAdapterTests` for 500 ms online/timeout/error
+  behavior of `title()`, `autoSelectable()`, `isPlaying()` and `switchState()`,
+  plus a pause-all test proving a timed-out Sonos room is not counted and gets
+  no pause command. Re-running the 4-condition / 10-command latency measurement
+  (online/offline discovered Sonos x connected/disconnected Chrome, mock
+  hanging AVTransport endpoint, no Sonos playback commands) reduced offline
+  p95 command→CommandRouter from 11,424 ms to 1,363 ms (max 1,363 ms) and
+  command→selected dispatch from 11,424 ms to 1,867 ms; online p95 is 386 ms
+  (baseline 411 ms). Sonos discovery, `DisabledSonosRooms` and room order were
+  not changed.
 - `BeardieTests`: 62 tests pass, including:
   - `BrowserTargetResolverTests`: paused player resolves, playing/paused
     selection, bundle/helper matching, conflicting artist, ambiguous metadata,
