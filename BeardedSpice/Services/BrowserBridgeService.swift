@@ -24,12 +24,27 @@ final class BrowserBridgeService: NSObject {
 
     private struct PendingRequest {
         let instanceId: String
+        let payload: Data
+        let command: String
+        let retrySafe: Bool
+        var retried: Bool
+        var orphaned: Bool
+        var socketKey: ObjectIdentifier
+        let deadline: DispatchTime
         let completion: (Bool) -> Void
         let timeout: DispatchWorkItem
     }
 
+    struct PendingRequestDebugState: Equatable {
+        let command: String
+        let retrySafe: Bool
+        let retried: Bool
+        let orphaned: Bool
+        let payload: Data
+    }
+
     private let queue = DispatchQueue(label: "com.calm-apps.mac.beardie.browser-bridge")
-    private let requestTimeout: TimeInterval = 3
+    private let requestTimeout: TimeInterval
     private var server: PSWebSocketServer?
     private var port: UInt16 = 0
     private var token = ""
@@ -38,6 +53,7 @@ final class BrowserBridgeService: NSObject {
     private var pendingRequests: [String: PendingRequest] = [:]
     private var stateWaiters: [String: [() -> Void]] = [:]
     private var started = false
+    private var endpointPublished = false
 
     static let shared = BrowserBridgeService()
 
@@ -59,7 +75,13 @@ final class BrowserBridgeService: NSObject {
         shared.start()
     }
 
-    override private init() {
+    override init() {
+        requestTimeout = 3
+        super.init()
+    }
+
+    init(requestTimeout: TimeInterval) {
+        self.requestTimeout = requestTimeout
         super.init()
     }
 
@@ -71,51 +93,104 @@ final class BrowserBridgeService: NSObject {
 
     func start() {
         queue.async {
-            guard !self.started else {
-                return
-            }
+            _ = self.startLocked(publishEndpoint: true)
+        }
+    }
 
-            guard let freePort = self.findFreePort(), freePort > 0 else {
-                DDLogError("BrowserBridgeService: no free loopback port")
-                return
-            }
-
-            let token = self.randomToken()
-            guard let defaults = BSSharedResources.sharedDefaults else {
-                DDLogError("BrowserBridgeService: shared defaults are unavailable")
-                return
-            }
-            defaults.set(Int(freePort), forKey: BrowserBridgeProtocol.portDefaultsKey)
-            defaults.set(token, forKey: BrowserBridgeProtocol.tokenDefaultsKey)
-            defaults.set(BrowserBridgeProtocol.version, forKey: BrowserBridgeProtocol.protocolVersionDefaultsKey)
-            defaults.synchronize()
-
-            self.port = freePort
-            self.token = token
-
-            guard let server = PSWebSocketServer(host: BrowserBridgeProtocol.host, port: UInt(freePort)) else {
-                DDLogError("BrowserBridgeService: failed to create WebSocket server")
-                self.clearPublishedEndpoint()
-                return
-            }
-
-            server.delegateQueue = self.queue
-            server.delegate = self
-            self.server = server
-            server.start()
+    /// Synchronous test-only entry point. It starts the same loopback server
+    /// without touching the shared app-group endpoint.
+    @discardableResult
+    func startForTesting() -> (port: UInt16, token: String)? {
+        queue.sync {
+            self.startLocked(publishEndpoint: false)
         }
     }
 
     func stop() {
         queue.async {
-            self.failAllPendingRequests(reason: "service stopped")
-            self.server?.stop()
-            self.server = nil
-            self.started = false
-            self.connections.removeAll()
-            self.instances.removeAll()
-            self.clearPublishedEndpoint()
+            self.stopLocked()
         }
+    }
+
+    /// Synchronous test-only teardown.
+    func stopForTesting() {
+        queue.sync {
+            self.stopLocked()
+        }
+    }
+
+    var isStartedForTesting: Bool {
+        queue.sync { self.started }
+    }
+
+    var pendingRequestCountForTesting: Int {
+        queue.sync { self.pendingRequests.count }
+    }
+
+    func pendingRequestsSnapshotForTesting() -> [String: PendingRequestDebugState] {
+        queue.sync {
+            self.pendingRequests.mapValues { pending in
+                PendingRequestDebugState(
+                    command: pending.command,
+                    retrySafe: pending.retrySafe,
+                    retried: pending.retried,
+                    orphaned: pending.orphaned,
+                    payload: pending.payload
+                )
+            }
+        }
+    }
+
+    private func startLocked(publishEndpoint: Bool) -> (port: UInt16, token: String)? {
+        guard !self.started, self.server == nil else {
+            if self.port > 0, !self.token.isEmpty {
+                return (self.port, self.token)
+            }
+            return nil
+        }
+
+        guard let freePort = self.findFreePort(), freePort > 0 else {
+            DDLogError("BrowserBridgeService: no free loopback port")
+            return nil
+        }
+
+        let token = self.randomToken()
+        if publishEndpoint {
+            guard let defaults = BSSharedResources.sharedDefaults else {
+                DDLogError("BrowserBridgeService: shared defaults are unavailable")
+                return nil
+            }
+            defaults.set(Int(freePort), forKey: BrowserBridgeProtocol.portDefaultsKey)
+            defaults.set(token, forKey: BrowserBridgeProtocol.tokenDefaultsKey)
+            defaults.set(BrowserBridgeProtocol.version, forKey: BrowserBridgeProtocol.protocolVersionDefaultsKey)
+            defaults.synchronize()
+            self.endpointPublished = true
+        }
+
+        self.port = freePort
+        self.token = token
+
+        guard let server = PSWebSocketServer(host: BrowserBridgeProtocol.host, port: UInt(freePort)) else {
+            DDLogError("BrowserBridgeService: failed to create WebSocket server")
+            self.clearPublishedEndpointIfNeeded()
+            return nil
+        }
+
+        server.delegateQueue = self.queue
+        server.delegate = self
+        self.server = server
+        server.start()
+        return (freePort, token)
+    }
+
+    private func stopLocked() {
+        self.failAllPendingRequests(reason: "service stopped")
+        self.server?.stop()
+        self.server = nil
+        self.started = false
+        self.connections.removeAll()
+        self.instances.removeAll()
+        self.clearPublishedEndpointIfNeeded()
     }
 
     var activeInstances: [BrowserBridgeInstance] {
@@ -198,6 +273,7 @@ final class BrowserBridgeService: NSObject {
     ) {
         sendTabCommand(
             instanceId: instanceId,
+            command: "activateTab",
             builder: { requestId in
                 BrowserBridgeOutgoingMessage.activateTab(
                     requestId: requestId,
@@ -219,6 +295,7 @@ final class BrowserBridgeService: NSObject {
     ) {
         sendTabCommand(
             instanceId: instanceId,
+            command: "restoreTab",
             builder: { requestId in
                 BrowserBridgeOutgoingMessage.restoreTab(
                     requestId: requestId,
@@ -241,6 +318,7 @@ final class BrowserBridgeService: NSObject {
     ) {
         sendTabCommand(
             instanceId: instanceId,
+            command: "isActive",
             builder: { requestId in
                 BrowserBridgeOutgoingMessage.isActive(
                     requestId: requestId,
@@ -267,6 +345,8 @@ final class BrowserBridgeService: NSObject {
     ) {
         sendTabCommand(
             instanceId: instanceId,
+            command: command,
+            retrySafe: Self.isRetrySafeCommand(command),
             builder: { requestId in
                 BrowserBridgeOutgoingMessage.command(
                     requestId: requestId,
@@ -288,6 +368,18 @@ final class BrowserBridgeService: NSObject {
         defaults?.removeObject(forKey: BrowserBridgeProtocol.tokenDefaultsKey)
         defaults?.removeObject(forKey: BrowserBridgeProtocol.protocolVersionDefaultsKey)
         defaults?.synchronize()
+    }
+
+    private func clearPublishedEndpointIfNeeded() {
+        guard endpointPublished else {
+            return
+        }
+        endpointPublished = false
+        clearPublishedEndpoint()
+    }
+
+    static func isRetrySafeCommand(_ command: String) -> Bool {
+        command == "play" || command == "pause"
     }
 
     private func findFreePort() -> UInt16? {
@@ -364,6 +456,8 @@ final class BrowserBridgeService: NSObject {
 
     private func sendTabCommand(
         instanceId: String,
+        command: String,
+        retrySafe: Bool = false,
         builder: (String) -> Data?,
         completion: @escaping (Bool) -> Void
     ) {
@@ -385,16 +479,27 @@ final class BrowserBridgeService: NSObject {
                 return
             }
 
+            let deadline = DispatchTime.now() + self.requestTimeout
             let timeout = DispatchWorkItem { [weak self] in
                 self?.failPendingRequest(requestId, reason: "timeout")
             }
             self.pendingRequests[requestId] = PendingRequest(
                 instanceId: instanceId,
+                payload: data,
+                command: command,
+                retrySafe: retrySafe,
+                retried: false,
+                orphaned: false,
+                socketKey: ObjectIdentifier(socket),
+                deadline: deadline,
                 completion: completion,
                 timeout: timeout
             )
-            self.queue.asyncAfter(deadline: .now() + self.requestTimeout, execute: timeout)
+            self.queue.asyncAfter(deadline: deadline, execute: timeout)
             self.send(data, to: socket)
+            DDLogDebug(
+                "BrowserBridgeService: request \(requestId) command=\(command) instance=\(instanceId) retrySafe=\(retrySafe)"
+            )
         }
     }
 
@@ -449,6 +554,54 @@ final class BrowserBridgeService: NSObject {
         }
     }
 
+    /// Keeps pending requests alive until their original deadline when the
+    /// socket goes away. Idempotent page commands are retried on reconnect;
+    /// every other request simply waits out the deadline and fails as timeout.
+    private func markPendingRequestsOrphaned(for socket: PSWebSocket) {
+        let key = ObjectIdentifier(socket)
+        for requestId in Array(pendingRequests.keys) {
+            guard var pending = pendingRequests[requestId],
+                  pending.socketKey == key,
+                  !pending.orphaned else {
+                continue
+            }
+            pending.orphaned = true
+            pendingRequests[requestId] = pending
+            DDLogInfo(
+                "BrowserBridgeService: request \(requestId) command=\(pending.command) instance=\(pending.instanceId) orphaned; awaiting reconnect or timeout"
+            )
+        }
+    }
+
+    private func retryPendingRequests(for instanceId: String, socket: PSWebSocket) {
+        let socketKey = ObjectIdentifier(socket)
+        let now = DispatchTime.now()
+        for requestId in Array(pendingRequests.keys) {
+            guard var pending = pendingRequests[requestId],
+                  pending.instanceId == instanceId else {
+                continue
+            }
+            guard now < pending.deadline else {
+                failPendingRequest(requestId, reason: "timeout")
+                continue
+            }
+            guard pending.retrySafe, !pending.retried else {
+                continue
+            }
+            guard pending.orphaned || pending.socketKey != socketKey else {
+                continue
+            }
+            pending.retried = true
+            pending.orphaned = false
+            pending.socketKey = socketKey
+            pendingRequests[requestId] = pending
+            send(pending.payload, to: socket)
+            DDLogInfo(
+                "BrowserBridgeService: retrying request \(requestId) command=\(pending.command) instance=\(instanceId) on reconnect"
+            )
+        }
+    }
+
     private func handleHello(_ hello: BrowserBridgeHello, socket: PSWebSocket) {
         guard hello.protocolVersion == BrowserBridgeProtocol.version else {
             DDLogError(
@@ -494,6 +647,7 @@ final class BrowserBridgeService: NSObject {
         if let request = BrowserBridgeOutgoingMessage.getState(requestId: UUID().uuidString) {
             send(request, to: socket)
         }
+        retryPendingRequests(for: hello.instanceId, socket: socket)
     }
 
     private func handleState(_ state: BrowserBridgeStateMessage) {
@@ -533,12 +687,12 @@ extension BrowserBridgeService: PSWebSocketServerDelegate {
     func server(_ server: PSWebSocketServer, didFailWithError error: Error) {
         DDLogError("BrowserBridgeService: server failed: \(error.localizedDescription)")
         started = false
-        clearPublishedEndpoint()
+        clearPublishedEndpointIfNeeded()
     }
 
     func serverDidStop(_ server: PSWebSocketServer) {
         started = false
-        clearPublishedEndpoint()
+        clearPublishedEndpointIfNeeded()
         DDLogInfo("BrowserBridgeService: stopped")
     }
 
@@ -584,13 +738,14 @@ extension BrowserBridgeService: PSWebSocketServerDelegate {
 
     func server(_ server: PSWebSocketServer, webSocket: PSWebSocket, didFailWithError error: Error) {
         DDLogError("BrowserBridgeService: WebSocket failed: \(error.localizedDescription)")
+        markPendingRequestsOrphaned(for: webSocket)
     }
 
     func server(_ server: PSWebSocketServer, webSocket: PSWebSocket, didCloseWithCode code: Int, reason: String?, wasClean: Bool) {
         let key = ObjectIdentifier(webSocket)
+        markPendingRequestsOrphaned(for: webSocket)
         if let instanceId = connections[key]?.instanceId {
             connections.removeValue(forKey: key)
-            failPendingRequests(for: instanceId, reason: "instance disconnected")
             if !connections.values.contains(where: { $0.instanceId == instanceId }) {
                 instances.removeValue(forKey: instanceId)
             }

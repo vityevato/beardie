@@ -82,7 +82,7 @@ Beardie will automatically notify you when a new release is available.
 - **Chrome/Chromium** and browsers based on Chromium that support Chrome extensions.
 - **Safari**.
 
-The Now Playing extension uses the page's HTML media elements and the Media Session API, so it is not limited to a fixed list of sites. Media Session-only players such as SoundCloud are supported as well. For a browser track with a confident macOS Now Playing match, playing or paused, Beardie prefers the system metadata, cover art and command transport and falls back to the page when no confident match exists. Next/Previous use the macOS skip interval when the system player reports one. Notification covers are normalized to JPEG, so AVIF and TIFF artwork are supported.
+The Now Playing extension uses the page's HTML media elements and the Media Session API, so it is not limited to a fixed list of sites. Media Session-only players such as SoundCloud are supported as well. For a browser track with a confident macOS Now Playing match, playing or paused, Beardie prefers the system metadata, cover art and command transport and falls back to the page when no confident match exists. Next/Previous use the macOS skip interval when the system player reports one. Notification covers are normalized to JPEG, so AVIF and TIFF artwork are supported. Play and pause commands that were in flight when the extension reconnects are retried once; other page commands are not duplicated.
 
 ### Supported native players
 

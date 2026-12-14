@@ -401,8 +401,12 @@ that starts after a manual tab/window switch therefore replaces stale context
 and Hide will not restore a state from an earlier Raise.
 
 `BrowserBridgeService` resolves `ack` by `requestId`, enforces a 3-second
-timeout, fails pending requests on instance disconnect or service stop, and
-delivers completions on the main queue. Requests arriving after a timeout are
+deadline, and delivers completions on the main queue. A socket close or failure
+does not fail pending requests immediately: they stay pending until their
+original deadline, and `play`/`pause` page commands are resent once to a
+reconnect of the same `instanceId`. `toggle`, `next`, `previous` and `seek`
+are never retried automatically; lost acks fail as `timeout` at the deadline.
+Service stop fails all pending requests. Requests arriving after a timeout are
 ignored.
 
 ## Gating

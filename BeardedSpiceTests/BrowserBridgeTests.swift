@@ -1059,3 +1059,421 @@ final class BrowserTargetResolverTests: XCTestCase {
         )
     }
 }
+
+final class BrowserBridgeRetryTests: XCTestCase {
+
+    private final class LockedBox<T> {
+        private let lock = NSLock()
+        private var storage: T?
+
+        func set(_ value: T) {
+            lock.lock()
+            storage = value
+            lock.unlock()
+        }
+
+        var value: T? {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+    }
+
+    private enum TestError: Error {
+        case timeout
+    }
+
+    private final class TestWebSocketClient {
+        private let session: URLSession
+        let task: URLSessionWebSocketTask
+
+        init(url: URL) {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 2
+            configuration.timeoutIntervalForResource = 5
+            session = URLSession(configuration: configuration)
+            task = session.webSocketTask(with: url)
+            task.resume()
+        }
+
+        func sendJSON(_ object: [String: Any]) throws {
+            let data = try JSONSerialization.data(withJSONObject: object)
+            let string = String(decoding: data, as: UTF8.self)
+            let expectation = XCTestExpectation(description: "websocket send")
+            let box = LockedBox<Error?>()
+            task.send(.string(string)) { error in
+                box.set(error)
+                expectation.fulfill()
+            }
+            guard XCTWaiter().wait(for: [expectation], timeout: 2) == .completed else {
+                throw TestError.timeout
+            }
+            if let error = box.value ?? nil {
+                throw error
+            }
+        }
+
+        func receiveJSON(timeout: TimeInterval = 2) throws -> [String: Any] {
+            let expectation = XCTestExpectation(description: "websocket receive")
+            let box = LockedBox<Result<String, Error>>()
+            task.receive { result in
+                switch result {
+                case .failure(let error):
+                    box.set(.failure(error))
+                case .success(let message):
+                    switch message {
+                    case .string(let string):
+                        box.set(.success(string))
+                    case .data(let data):
+                        box.set(.success(String(decoding: data, as: UTF8.self)))
+                    @unknown default:
+                        box.set(.success(""))
+                    }
+                }
+                expectation.fulfill()
+            }
+            guard XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed else {
+                throw TestError.timeout
+            }
+            guard let result = box.value else {
+                throw TestError.timeout
+            }
+            let string = try result.get()
+            return try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(string.utf8)) as? [String: Any]
+            )
+        }
+
+        func cancel() {
+            task.cancel(with: .goingAway, reason: nil)
+            session.invalidateAndCancel()
+        }
+    }
+
+    private final class CompletionRecorder {
+        private let lock = NSLock()
+        private var storage: [Bool] = []
+        let expectation: XCTestExpectation
+
+        init(testCase: XCTestCase, expectedCount: Int = 1, description: String = "completion") {
+            expectation = testCase.expectation(description: description)
+            expectation.expectedFulfillmentCount = expectedCount
+            expectation.assertForOverFulfill = true
+        }
+
+        func record(_ result: Bool) {
+            lock.lock()
+            storage.append(result)
+            lock.unlock()
+            expectation.fulfill()
+        }
+
+        var values: [Bool] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage.count
+        }
+    }
+
+    private func startService(
+        timeout: TimeInterval = 3
+    ) throws -> (service: BrowserBridgeService, url: URL) {
+        let service = BrowserBridgeService(requestTimeout: timeout)
+        let endpoint = try XCTUnwrap(service.startForTesting())
+        let started = waitUntil(timeout: 2) { service.isStartedForTesting }
+        XCTAssertTrue(started, "bridge server did not start")
+        let url = try XCTUnwrap(
+            URL(string: "ws://127.0.0.1:\(endpoint.port)/nowplaying?token=\(endpoint.token)")
+        )
+        addTeardownBlock {
+            service.stopForTesting()
+        }
+        return (service, url)
+    }
+
+    @discardableResult
+    private func connect(url: URL, instanceId: String) throws -> TestWebSocketClient {
+        let client = TestWebSocketClient(url: url)
+        try client.sendJSON([
+            "type": "hello",
+            "protocolVersion": BrowserBridgeProtocol.version,
+            "instanceId": instanceId,
+            "browser": "org.chromium.Chromium",
+            "bundleId": "org.chromium.Chromium",
+            "processIdentifier": 4242
+        ])
+        let helloAck = try client.receiveJSON()
+        XCTAssertEqual(helloAck["type"] as? String, "helloAck")
+        let configure = try client.receiveJSON()
+        XCTAssertEqual(configure["type"] as? String, "configure")
+        let getState = try client.receiveJSON()
+        XCTAssertEqual(getState["type"] as? String, "getState")
+        return client
+    }
+
+    private func waitUntil(timeout: TimeInterval = 2, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
+    func testPauseIsRetriedOnceAfterReconnectAndAcknowledged() throws {
+        let (service, url) = try startService(timeout: 3)
+        let recorder = CompletionRecorder(testCase: self)
+        let clientA = try connect(url: url, instanceId: "inst")
+
+        service.sendCommand(instanceId: "inst", tabId: 7, command: "pause") {
+            recorder.record($0)
+        }
+
+        let sent = try clientA.receiveJSON()
+        XCTAssertEqual(sent["type"] as? String, "command")
+        XCTAssertEqual(sent["tabId"] as? Int, 7)
+        XCTAssertEqual(sent["command"] as? String, "pause")
+        let requestId = try XCTUnwrap(sent["requestId"] as? String)
+
+        let original = try XCTUnwrap(
+            service.pendingRequestsSnapshotForTesting()[requestId]
+        )
+        XCTAssertEqual(original.command, "pause")
+        XCTAssertTrue(original.retrySafe)
+        XCTAssertFalse(original.retried)
+        XCTAssertFalse(original.orphaned)
+
+        clientA.cancel()
+        XCTAssertTrue(waitUntil { !service.hasActiveInstance("inst") })
+        let orphaned = try XCTUnwrap(
+            service.pendingRequestsSnapshotForTesting()[requestId]
+        )
+        XCTAssertTrue(orphaned.orphaned)
+        XCTAssertFalse(orphaned.retried)
+        XCTAssertEqual(recorder.count, 0)
+
+        let clientB = try connect(url: url, instanceId: "inst")
+        let retried = try clientB.receiveJSON(timeout: 2)
+        XCTAssertEqual(retried["type"] as? String, "command")
+        XCTAssertEqual(retried["requestId"] as? String, requestId)
+        XCTAssertEqual(retried["command"] as? String, "pause")
+        XCTAssertEqual(retried["tabId"] as? Int, 7)
+        XCTAssertTrue((retried as NSDictionary).isEqual(to: sent))
+
+        let afterRetry = try XCTUnwrap(
+            service.pendingRequestsSnapshotForTesting()[requestId]
+        )
+        XCTAssertTrue(afterRetry.orphaned == false)
+        XCTAssertTrue(afterRetry.retried)
+        XCTAssertTrue(afterRetry.retrySafe)
+        XCTAssertEqual(afterRetry.command, "pause")
+        XCTAssertEqual(afterRetry.payload, original.payload)
+
+        try clientB.sendJSON([
+            "type": "ack",
+            "requestId": requestId,
+            "success": true
+        ])
+        wait(for: [recorder.expectation], timeout: 2)
+        XCTAssertEqual(recorder.values, [true])
+        XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(recorder.values, [true])
+    }
+
+    func testNextTogglePreviousAndSeekAreNotRetriedAfterReconnect() throws {
+        let (service, url) = try startService(timeout: 2.0)
+        let recorder = CompletionRecorder(
+            testCase: self,
+            expectedCount: 4,
+            description: "non-retryable completions"
+        )
+        let clientA = try connect(url: url, instanceId: "inst")
+        let commands = ["next", "toggle", "previous", "seek"]
+
+        for command in commands {
+            service.sendCommand(
+                instanceId: "inst",
+                tabId: 3,
+                command: command,
+                position: command == "seek" ? 12 : nil
+            ) {
+                recorder.record($0)
+            }
+        }
+
+        var requestIds = Set<String>()
+        for _ in commands {
+            let message = try clientA.receiveJSON()
+            XCTAssertEqual(message["type"] as? String, "command")
+            let requestId = try XCTUnwrap(message["requestId"] as? String)
+            requestIds.insert(requestId)
+        }
+        XCTAssertEqual(requestIds.count, commands.count)
+
+        let snapshots = service.pendingRequestsSnapshotForTesting()
+        XCTAssertEqual(snapshots.count, commands.count)
+        for requestId in requestIds {
+            let snapshot = try XCTUnwrap(snapshots[requestId])
+            XCTAssertFalse(snapshot.retrySafe, "\(snapshot.command) must not be retry-safe")
+            XCTAssertFalse(snapshot.retried)
+        }
+
+        clientA.cancel()
+        XCTAssertTrue(waitUntil { !service.hasActiveInstance("inst") })
+        let orphaned = service.pendingRequestsSnapshotForTesting()
+        XCTAssertEqual(orphaned.count, commands.count)
+        for requestId in requestIds {
+            let snapshot = try XCTUnwrap(orphaned[requestId])
+            XCTAssertTrue(snapshot.orphaned)
+            XCTAssertFalse(snapshot.retried)
+            XCTAssertFalse(snapshot.retrySafe)
+        }
+
+        let clientB = try connect(url: url, instanceId: "inst")
+        let unexpected = expectation(description: "no retried non-idempotent command")
+        unexpected.isInverted = true
+        clientB.task.receive { result in
+            guard case .success(let message) = result else {
+                return
+            }
+            let data: Data
+            switch message {
+            case .string(let string):
+                data = Data(string.utf8)
+            case .data(let payload):
+                data = payload
+            @unknown default:
+                return
+            }
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               object["type"] as? String == "command" {
+                unexpected.fulfill()
+            }
+        }
+        wait(for: [unexpected], timeout: 0.3)
+
+        let stillPending = service.pendingRequestsSnapshotForTesting()
+        XCTAssertEqual(stillPending.count, commands.count)
+        for requestId in requestIds {
+            let snapshot = try XCTUnwrap(stillPending[requestId])
+            XCTAssertFalse(snapshot.retried)
+        }
+
+        wait(for: [recorder.expectation], timeout: 3)
+        XCTAssertEqual(recorder.values, [false, false, false, false])
+        XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+    }
+
+    func testOrphanedPauseTimesOutAtOriginalDeadline() throws {
+        let (service, url) = try startService(timeout: 0.5)
+        let recorder = CompletionRecorder(testCase: self)
+        let client = try connect(url: url, instanceId: "inst")
+
+        service.sendCommand(instanceId: "inst", tabId: 9, command: "pause") {
+            recorder.record($0)
+        }
+        let message = try client.receiveJSON()
+        let requestId = try XCTUnwrap(message["requestId"] as? String)
+
+        client.cancel()
+        XCTAssertTrue(waitUntil { !service.hasActiveInstance("inst") })
+        XCTAssertEqual(recorder.count, 0)
+
+        wait(for: [recorder.expectation], timeout: 2)
+        XCTAssertEqual(recorder.values, [false])
+        XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+        XCTAssertNil(service.pendingRequestsSnapshotForTesting()[requestId])
+    }
+
+    func testPendingRequestsAreRemovedAfterAckTimeoutAndStop() throws {
+        let (service, url) = try startService(timeout: 0.6)
+        let client = try connect(url: url, instanceId: "inst")
+
+        let ackRecorder = CompletionRecorder(testCase: self, description: "ack completion")
+        service.sendCommand(instanceId: "inst", tabId: 1, command: "play") {
+            ackRecorder.record($0)
+        }
+        let playMessage = try client.receiveJSON()
+        let playRequestId = try XCTUnwrap(playMessage["requestId"] as? String)
+        try client.sendJSON([
+            "type": "ack",
+            "requestId": playRequestId,
+            "success": true
+        ])
+        wait(for: [ackRecorder.expectation], timeout: 2)
+        XCTAssertEqual(ackRecorder.values, [true])
+        XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+
+        let timeoutRecorder = CompletionRecorder(testCase: self, description: "timeout completion")
+        service.sendCommand(instanceId: "inst", tabId: 1, command: "next") {
+            timeoutRecorder.record($0)
+        }
+        _ = try client.receiveJSON()
+        XCTAssertEqual(service.pendingRequestCountForTesting, 1)
+        wait(for: [timeoutRecorder.expectation], timeout: 2)
+        XCTAssertEqual(timeoutRecorder.values, [false])
+        XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+
+        let stopRecorder = CompletionRecorder(testCase: self, description: "stop completion")
+        service.sendCommand(instanceId: "inst", tabId: 1, command: "pause") {
+            stopRecorder.record($0)
+        }
+        _ = try client.receiveJSON()
+        XCTAssertEqual(service.pendingRequestCountForTesting, 1)
+        service.stopForTesting()
+        wait(for: [stopRecorder.expectation], timeout: 2)
+        XCTAssertEqual(stopRecorder.values, [false])
+        XCTAssertEqual(service.pendingRequestCountForTesting, 0)
+    }
+
+    func testNormalPlayPauseNextAndPreviousAreDeliveredAndAcknowledged() throws {
+        let (service, url) = try startService(timeout: 3)
+        let client = try connect(url: url, instanceId: "inst")
+
+        for command in ["play", "pause", "next", "previous"] {
+            let recorder = CompletionRecorder(
+                testCase: self,
+                description: "\(command) completion"
+            )
+            service.sendCommand(instanceId: "inst", tabId: 11, command: command) {
+                recorder.record($0)
+            }
+            let message = try client.receiveJSON()
+            XCTAssertEqual(message["type"] as? String, "command")
+            XCTAssertEqual(message["tabId"] as? Int, 11)
+            XCTAssertEqual(message["command"] as? String, command)
+            let requestId = try XCTUnwrap(message["requestId"] as? String)
+
+            let snapshot = try XCTUnwrap(
+                service.pendingRequestsSnapshotForTesting()[requestId]
+            )
+            XCTAssertEqual(snapshot.command, command)
+            XCTAssertEqual(
+                snapshot.retrySafe,
+                BrowserBridgeService.isRetrySafeCommand(command)
+            )
+            XCTAssertEqual(
+                snapshot.retrySafe,
+                command == "play" || command == "pause"
+            )
+
+            try client.sendJSON([
+                "type": "ack",
+                "requestId": requestId,
+                "success": true
+            ])
+            wait(for: [recorder.expectation], timeout: 2)
+            XCTAssertEqual(recorder.values, [true])
+            XCTAssertTrue(waitUntil { service.pendingRequestCountForTesting == 0 })
+        }
+    }
+}

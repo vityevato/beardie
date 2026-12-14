@@ -4,7 +4,8 @@
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
   2026-12-10; System First metadata update: 2026-12-13; System First artwork
   update: 2026-12-13; System First commands and preferred-interval page seek
-  update: 2026-12-13; web controller discovery update: 2026-12-14.
+  update: 2026-12-13; web controller discovery update: 2026-12-14;
+  bridge retry update: 2026-12-14.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
   extensions.
@@ -60,6 +61,10 @@ The browser bridge has its own loopback WebSocket server. The legacy
 - tracks instances by `instanceId`, closes the previous connection when a new
   one arrives, and removes the instance on disconnect;
 - handles `hello`, `state`, `ack` and `diagnostic`;
+- keeps pending requests until their original 3-second deadline when a socket
+  closes or fails, and retries idempotent `play`/`pause` page commands once on
+  a reconnect of the same `instanceId` (see
+  [Pending request retry](#pending-request-retry));
 - exposes `activeInstances`, the Stage 3 `activateTab` / `restoreTab`
   request/ack API and the live `isActive` query;
 - sends `configure` with the debug flag after `helloAck`; diagnostics are only
@@ -176,6 +181,34 @@ Server to client:
 
 Timestamps in tab state are JavaScript epoch milliseconds; the Swift decoder
 uses `.millisecondsSince1970`.
+
+## Pending request retry
+
+A page command sent just before the extension socket closes can be lost while
+the extension reconnects. The app keeps pending requests until their original
+3-second deadline instead of failing them as soon as the WebSocket closes or
+reports an error:
+
+- on `didClose` / `didFailWithError`, pending requests for that socket are
+  marked orphaned and stay pending until the original deadline;
+- on `hello` for the same `instanceId`, if the pending request has not expired
+  and is retry-safe, the app resends the exact original payload once to the new
+  socket and sets `retried = true`; the request is then resolved by the normal
+  `ack` path;
+- `play` and `pause` are the only retry-safe page commands because applying
+  them twice is idempotent. `toggle`, `next`, `previous`, `seek` and the
+  tab/state requests (`activateTab`, `restoreTab`, `isActive`) are never
+  resent automatically; if their ack is lost, they fail as `timeout` at the
+  deadline and the user can issue the action again;
+- a request is retried at most once per reconnect, and a later reconnect of
+  the same instance does not resend it again;
+- expiry fails the request as `timeout`; stopping the service fails all
+  pending requests. No pending request survives its deadline.
+
+The retry is app-side only. The extension JavaScript, message types, payload
+fields and wire protocol are unchanged; the extension receives the same
+`command` message with the same `requestId` and answers with the normal `ack`.
+Debug logs report `orphaned` and `retrying request ... on reconnect` lines.
 
 A tab can be exposed through `navigator.mediaSession.metadata` even when the
 page has no audio/video element. This covers players such as SoundCloud that
@@ -569,6 +602,28 @@ for each dev session.
   `music.youtube.com` versus `youtube.com`, tabs without a host, disabled-host
   filtering in `NowPlayingBrowserTabs` and pause-all, and the Controllers UI
   fixture. The extension JavaScript and wire protocol are unchanged.
+- Bridge pending retry (2026-12-14): Debug build of `Beardie`; `BeardieTests`
+  144/144, including five new `BrowserBridgeRetryTests`:
+  `testPauseIsRetriedOnceAfterReconnectAndAcknowledged`,
+  `testNextTogglePreviousAndSeekAreNotRetriedAfterReconnect`,
+  `testOrphanedPauseTimesOutAtOriginalDeadline`,
+  `testPendingRequestsAreRemovedAfterAckTimeoutAndStop` and
+  `testNormalPlayPauseNextAndPreviousAreDeliveredAndAcknowledged`. They cover
+  retry-safe classification, one retry with the original payload, no resend for
+  non-idempotent commands, expiry as `timeout`, pending-map cleanup after ack,
+  timeout and stop, and normal play/pause/next/previous delivery.
+- Live Chrome E2E (2026-12-14, Chrome for Testing 159.0.8154.59, packaged
+  `Beardie-NowPlaying.chrome`, local audio page, Debug build): the branded
+  Google Chrome 159 ignores `--load-extension`, so Chrome for Testing was used.
+  With the extension service worker paused on the `command` dispatch before
+  the page received it, `ServiceWorker.stopWorker` stopped the worker and a
+  content-script media event woke a new worker. The app logged the `pause`
+  request orphaned on disconnect, then the same `instanceId` hello and
+  `retrying request ... command=pause ... on reconnect`; the completion
+  returned ack `true` without a timeout, and the page ended paused with one
+  `pause` event. The reconnect-free regression sent `pause`, `play`, `next`
+  and `previous`; each returned ack `true` with the expected page state and
+  no orphan or retry log. Evidence is under `.tmp/e2e/evidence/`.
 
 ## Known limitations
 
