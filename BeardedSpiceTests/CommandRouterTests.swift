@@ -5,6 +5,8 @@
 //  Copyright © 2026 GPL v3 http://www.gnu.org/licenses/gpl.html
 //
 
+import RxSonosLib
+import RxSwift
 import XCTest
 
 @testable import Beardie
@@ -1270,6 +1272,34 @@ final class CommandRouterTests: XCTestCase {
 
         XCTAssertTrue(router.performToggle(with: selection))
         XCTAssertEqual(sonos.pauseCount, 1)
+    }
+
+    func testPauseAllIgnoresTimedOutSonosRoomAndDoesNotPauseIt() {
+        let routing = FakeRouting()
+        let selected = makeClient(isPlaying: true)
+        routing.clientList = [selected]
+        var setTransportCalls: [TransportState] = []
+        let sonos = SonosTabAdapter(
+            displayName: "Test Room",
+            operations: SonosTabAdapter.Operations(
+                singleTrack: { .just(nil) },
+                singleTransportState: { .never() },
+                getTransportState: { .just(.playing) },
+                setTransport: { state in
+                    setTransportCalls.append(state)
+                    return .empty()
+                }
+            )
+        )
+        let router = CommandRouter(
+            routing: routing,
+            bridgeRouting: FakeBridgeRouting(),
+            sonosTabs: { [sonos] }
+        )
+        let selection = makeSelection(client: selected)
+
+        XCTAssertFalse(router.pauseOtherPlayingPlayers(excluding: selection))
+        XCTAssertTrue(setTransportCalls.isEmpty)
     }
 
     func testPauseAllExcludesSelectedBridgeTabButPausesAnotherTab() {
