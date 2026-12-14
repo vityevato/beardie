@@ -41,6 +41,12 @@ final class BrowserBridgeService: NSObject {
 
     static let shared = BrowserBridgeService()
 
+    /// Posted on the bridge queue after every `state` message. The Controllers
+    /// registry observes it and refreshes discovery without polling.
+    @objc static let didChangeStateNotification = Notification.Name(
+        "BrowserBridgeServiceDidChangeState"
+    )
+
     @objc(startIfEnabled)
     static func startIfEnabled() {
         guard UserDefaults.standard.bool(forKey: "UseBrowserBridge") else {
@@ -512,6 +518,8 @@ final class BrowserBridgeService: NSObject {
         DDLogDebug(
             "BrowserBridgeService: state \(state.instanceId) tabs=\(state.tabs.count) media=\(state.tabs.filter { $0.mediaTitle != nil }.count) [\(media)]"
         )
+
+        NotificationCenter.default.post(name: Self.didChangeStateNotification, object: nil)
     }
 }
 

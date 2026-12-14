@@ -100,7 +100,9 @@ it is loaded only by the XPC-side adapter runner.
 | `NowPlayingBrowserTabs` | Builds/caches bridge adapters from `BrowserBridgeService.activeInstances` and merges the matched MediaRemote metadata and artwork (System First) | `BrowserBridgeService`, `NowPlayingCoordinator`, `BrowserTargetResolver`, `BrowserBridgeTabAdapter` | `AppDelegate.playerTabs` |
 | [`BrowserTargetResolver`](../BeardedSpice/Services/BrowserTargetResolver.swift) | Scores MediaRemote clients against bridge tabs by bundle, metadata, state and freshness; reverse matching enriches browser metadata, artwork and command routing from the system client | Shared Now Playing and bridge models | `NowPlayingBrowserTabs`, `CommandRouter`, unit tests |
 | [`NowPlayingCoordinator`](../BeardedSpice/Services/NowPlayingCoordinator.swift) | App-side XPC facade and cache for health, snapshots, artwork files and synchronous command helpers | `NowPlayingXPCClient`, shared Now Playing models, app Caches | `CommandRouter`, `AppDelegate`, `NowPlayingNativeTabs`, `NowPlayingBrowserTabs` |
-| [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot and prefetches playing clients' artwork; filters browsers, Sonos, system agents and helpers | `NowPlayingCoordinator`, `CommandRouter` | `AppDelegate.playerTabs` |
+| [`NowPlayingNativeTabs`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Builds generic native players from the MediaRemote snapshot and prefetches playing clients' artwork; filters browsers, Sonos, system agents, helpers and controllers disabled in Preferences | `NowPlayingCoordinator`, `ControllerRegistry`, `CommandRouter` | `AppDelegate.playerTabs` |
+| [`ControllerRegistry`](../BeardedSpice/Services/ControllerRegistry.swift) | Persistent native/web controller list, JSON storage, discovery from the raw MediaRemote snapshot and browser bridge state, enabled flags, forget, filtering, `ControllerRegistryDidChange` and exclusion sets | `NowPlayingNativeTabs`, `BrowserBridgeService`, `NowPlayingCoordinator`, app-group storage | `NowPlayingNativeTabs`, `NowPlayingBrowserTabs`, `CommandRouter`, Controllers pane, `AppDelegate` |
+| [`ControllerExclusion`](../BeardedSpice/Services/ControllerRegistry.swift) | Checks the selected `TabAdapter` against the registry and clears an excluded active player without pausing it before re-election | `ControllerRegistry`, `BSActiveTab`, native/bridge adapters | `AppDelegate` |
 | [`NowPlayingNativeTabAdapter`](../BeardedSpice/Services/NowPlayingNativeTabAdapter.swift) | Generic native player backed by a targeted MediaRemote client; System First artwork, playback and commands | `TabAdapter`, `CommandRouter`, `NowPlayingCoordinator`, `runningSBApplication` | `NowPlayingNativeTabs` |
 | [`NowPlayingXPCClient`](../BeardedSpice/Services/NowPlayingXPCClient.swift) | Typed wrapper around `BeardedSpiceControllersProtocol` Now Playing methods | XPC protocols, shared models | `NowPlayingCoordinator` |
 | [`SonosRoomsController`](../BeardedSpice/Sonos/SonosRoomsController.swift) | SSDP discovery, room/group state, Local Network probing, `SonosRoomsChanged` notifications and retry | RxSonosLib, `UserDefaults`, `NSNotification` | `AppDelegate`, Controllers preferences |
@@ -112,7 +114,7 @@ it is loaded only by the XPC-side adapter runner.
 | [`MediaRemoteAdapterRunner`](../BeardedSpiceControllers/MediaRemoteAdapterRunner.swift) | Runs the vendored Perl/MediaRemote adapter process with concurrent stdout/stderr reads and a timeout | `perl`, `MediaRemoteAdapter` resources | `NowPlayingService`, `ElectionController` |
 | [`BSBrowserExtensionsController`](../BeardedSpice/BrowserExtensionsController/BSBrowserExtensionsController.swift) | Opens the browser-extension install sheet | `GetExtensions`, Preferences window | General Preferences |
 | `AppTabKeyEventTap`, `BSShortcuts`, `AppUpdater`, `UserNotifications` | Support services: recorder Tab interception, shortcut serialization, Sparkle updates and user notifications | CoreGraphics, KeyboardShortcuts, Sparkle, UserNotifications | AppDelegate, Preferences, Shortcuts pane |
-| [`BSStrategiesPreferencesViewController`](../BeardedSpice/UI/Preferences/BSStrategiesPreferencesViewController.swift) | Controllers table: Sonos rooms and enable toggles | `SonosRoomsController`, `SonosRoom` | Preferences window |
+| [`BSStrategiesPreferencesViewController`](../BeardedSpice/UI/Preferences/BSStrategiesPreferencesViewController.swift) | MASPreferences host for the SwiftUI Controllers pane: Apps/Web Players/Sonos groups, filter, enable toggles, forget confirmation | `ControllersStore`, `ControllerRegistry`, `SonosRoomsController` | Preferences window |
 | [`BSPreferencesWindowController`](../BeardedSpice/UI/Preferences/BSPreferencesWindowController.m) | Preferences window, toolbar tabs and controller selection | General/Controllers/Shortcuts controllers | `AppDelegate` |
 | [`ShortcutsPreferencesViewController`](../BeardedSpice/UI/Preferences/ShortcutsPreferencesViewController.m) | Shortcut recorders and shortcut validation UI | `BSShortcuts`, `KeyboardShortcuts` | Preferences window |
 
@@ -160,6 +162,10 @@ Additional support classes:
    add selection/command tests and documentation.
 8. New UI must use stable accessibility identifiers and a UI capture test when
    agents need to inspect that pane.
+9. Native/web exclusions are owned by `ControllerRegistry` and applied by
+   `NowPlayingNativeTabs`, `NowPlayingBrowserTabs`, `CommandRouter` and the XPC
+   controller. Sonos rooms keep their existing `SonosRoom.enabled` /
+   `DisabledSonosRooms` path and are never stored in the registry.
 
 ## Runtime flows
 
@@ -171,7 +177,7 @@ hotkey / media key / menu action
   → autoSelectTabWithForceFocused:
       → refresh bridge state and MediaRemote snapshot
       → refreshTabs:
-          playerTabs = bridge tabs + generic native tabs + Sonos tabs
+          playerTabs = filtered bridge tabs + filtered generic native tabs + Sonos tabs
           playingTabs = auto-selectable playing tabs
       → choose: one playing / frontmost / active / menu selection
   → BSActiveTab.updateActiveTab:
@@ -180,6 +186,9 @@ hotkey / media key / menu action
 
 `playerTabs` is the single composition point. It contains bridge tabs,
 generic native players from the MediaRemote client list and Sonos rooms.
+Native and web players disabled in the Controllers pane are removed from both
+source lists, so selection, the status menu, media keys, pause-all and player
+switching never see them. Sonos keeps its existing `SonosRoom.enabled` path.
 
 ### Command routing
 
@@ -254,14 +263,34 @@ permission caveats are in
 ```text
 Preferences toolbar
   → General / Controllers / Shortcuts controller
-Controllers.viewWillAppear
+ControllersPreferencesViewController.loadView
+  → NSHostingView(ControllersPaneView)
+Controllers viewWillAppear
   → SonosRoomsController.refresh
-  → reloadRows
-  → NSTableView rows (Sonos)
+  → ControllerRegistry.refreshDiscovery
+  → ControllersStore rebuilds Apps / Web Players / Sonos groups
 ```
 
-The Controllers table does not drive playback. It edits Sonos room membership;
-the player selection reads the resulting sources.
+`ControllersPreferencesViewController` remains the MASPreferences controller
+(`viewIdentifier`, `toolbarItemImage`, `toolbarItemLabel`, `initialKeyView`) and
+hosts SwiftUI content. The pane edits the persistent native/web registry and the
+existing Sonos room membership; the player selection reads the resulting
+sources.
+
+`ControllerRegistry` stores only native and web records in
+`Controllers/registry.json` in the app-group container. Discovery runs from the
+raw MediaRemote snapshot and `BrowserBridgeService.activeInstances` with
+`mediaTitle != nil`, without polling: panel opening, `AppDelegate.refreshTabs`,
+bridge `state` messages and stored Now Playing snapshots trigger it. Visible
+changes post `ControllerRegistryDidChange`; `lastSeen`-only updates do not, to
+avoid a discovery feedback loop. The registry always keeps `lastSeen` current
+for disabled controllers.
+
+Checkbox changes send `setExcludedNowPlayingBundleIdentifiers:` to the XPC
+controller and, when the active player became excluded,
+`ControllerExclusion.dropExcludedActiveTab` clears it **without** calling
+`pause`, then normal selection picks the next eligible player. An empty result
+leaves no active player. Forget removes a record; it does not stop playback.
 
 ## Change impact matrix
 
@@ -275,7 +304,8 @@ the player selection reads the resulting sources.
 | Election/health/recovery | `ElectionController.swift`, `NowPlayingService.swift` | `docs/nowplaying-election-watchdog.md`, `NowPlayingTests` |
 | Adapter activation or Raise/Hide | `TabAdapter.h`, `runningSBApplication.m`, `BrowserBridgeTabAdapter.swift`, NowPlaying native/Sonos adapters | `docs/adapter-application-activation.md`, bridge tests |
 | Sonos discovery or room state | `SonosRoomsController.swift`, `SonosTabAdapter.swift`, Controllers UI | `docs/nowplaying-target-resolver.md`, Sonos checks |
-| Preferences UI or Controllers table | `BeardedSpice/UI/Preferences/` | UI capture tests, `.agents/skills/beardie-ui-testing/SKILL.md` |
+| Preferences UI or Controllers pane | `BeardedSpice/UI/Preferences/`, `ControllerRegistry.swift` | UI capture tests, `.agents/skills/beardie-ui-testing/SKILL.md` |
+| Controller identity, exclusions or pause-all filtering | `ControllerRegistry.swift`, `NowPlayingNativeTabAdapter.swift`, `BrowserBridgeTabAdapter.swift`, `CommandRouter.swift`, `NowPlayingService.swift` | `docs/nowplaying-target-resolver.md`, `docs/nowplaying-controller-xpc.md`, `ControllerRegistryTests` |
 | Build targets, scripts or source layout | `Beardie.xcodeproj`, `Scripts/`, top-level directories | this document, `README.md`, `AGENTS.md` |
 
 ## Documentation map

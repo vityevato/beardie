@@ -3,7 +3,8 @@
 - Date: 2026-11-28; Stage 5 update: 2026-12-09; Stage 6 update: 2026-12-10;
   phantom-player visibility update: 2026-12-12; System First metadata update:
   2026-12-13; System First artwork update: 2026-12-13; System First commands
-  and automatic pause-all update: 2026-12-13.
+  and automatic pause-all update: 2026-12-13; Controller exclusions update:
+  2026-12-14.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
   legacy web strategies and extension. The System First updates make browser
@@ -207,6 +208,43 @@ pause and any other playing tab in that browser is paused through the bridge
 instead. The old MediaRemote-only `pauseOthers` remains available as a debug
 command, but automatic pause-all uses the extended inventory above.
 
+## Controller exclusions (Beardie 4.0)
+
+`ControllerRegistry` is the persistent list of native and web controllers shown
+in the Controllers preferences pane. Sonos is not stored there; it remains live
+from `SonosRoomsController` and `DisabledSonosRooms`.
+
+Native identity is the effective bundle identifier (`app:<bundle>`); web
+identity is the exact normalized host (`web:<host>`), for example
+`youtube.com` and `music.youtube.com` are separate rows. The registry records
+the localized app name or host, the bundle ID or last page title, the enabled
+flag and first/last-seen timestamps. Discovery uses the same base rules as the
+native player source and the bridge's `mediaTitle != nil` rule, but runs before
+the exclusion filters so a disabled controller keeps its name and `lastSeen`
+current.
+
+Exclusions are applied at every source:
+
+- `NowPlayingNativeTabs.tabs()` removes disabled native bundle IDs;
+- `NowPlayingBrowserTabs.tabs()` and `CommandRouter.makeBrowserPlayers` remove
+  tabs whose host is disabled;
+- `AppDelegate.playerTabs` therefore composes only eligible native/web players
+  plus Sonos, and the status menu and player switching inherit the same list;
+- `CommandRouter.pauseOtherPlayingPlayers` does not count or pause excluded
+  native clients or excluded web hosts;
+- the XPC `pauseOthers` method receives the excluded native bundle IDs through
+  `setExcludedNowPlayingBundleIdentifiers:` and skips them as well;
+- `getNowPlayingSnapshot` stays unfiltered, because the Controllers pane must
+  still see disabled applications.
+
+When the active native app or web host becomes excluded, `AppDelegate` clears
+the active tab without calling `pause`, then re-elects normally. The excluded
+player keeps playing; if no eligible player remains, the active tab is `nil` and
+media keys do nothing. Removing a record with the trash button (forget) only
+removes the registry entry; it does not pause or change the active player.
+Sonos exclusion continues to use the existing `SonosRoom.enabled` checkbox and
+is not routed through the registry.
+
 ## Stage 5 and Stage 6: legacy sources removed
 
 Stage 5 (2026-12-09) deleted `BeardedSpice/NativeApps`: `NativeAppTabsRegistry`,
@@ -217,8 +255,7 @@ adapters under `NativeApps/Tabs`. Native players now come only from
 Stage 6 (2026-12-10) deleted the legacy web-strategy runtime
 (`BeardedSpice/WebApps`, `BeardedSpice/MediaStrategies`,
 `BSPredicateToJS`), the legacy extension and the `BS-Extension` target.
-The Controllers pane lists only Sonos rooms. `playerTabs` is composed of bridge
-tabs, generic native players and Sonos rooms.
+`playerTabs` is composed of bridge tabs, generic native players and Sonos rooms.
 
 ## Bridge tabs as players
 
@@ -622,6 +659,30 @@ items:
   session election limitation after a manual targeted NaviBeat play, not a
   pause-all inventory failure. The full browser multi-tab check still needs a
   second actually-playing browser tab.
+
+- Controllers exclusions (2026-12-14): Debug build of `Beardie`; `BeardieTests`
+  139/139, including registry identity/order/persistence/filter, host
+  normalization (www/case/IDN/port), native/web exclusion filtering, active
+  exclusion re-election without pause, XPC pause policy and the Sonos boundary.
+  Controllers UI tests pass for the empty state, deterministic Apps/Web
+  fixture, live discovery, filter/no-match, checkbox persistence, forget
+  confirmation and repeated open; the signed Sonos capture shows `SONOS` rooms
+  with checkboxes and no trash buttons. Screenshots and accessibility
+  hierarchies are under `.tmp/ui-screenshots/`.
+- Live Controllers discovery (2026-12-14, signed Debug): the real registry
+  showed Apps (`NaviBeat`), Web Players (`koel.calm.land:8081`,
+  `youtube.com`) and Sonos (`Зал`, `Кухня`) rows. Disabling `NaviBeat` updated
+  the live pane, logged `setExcludedNowPlayingBundleIdentifiers: 1` and
+  `NowPlaying excluded bundles=1 [app.navibeat.navibeatapp]`, and the native
+  player source became empty while web/Sonos stayed. With both `NaviBeat` and
+  Chrome playing, the XPC `pauseOthers` debug path paused Chrome only; the
+  excluded `NaviBeat` remained playing. Both were then paused. Removing the
+  `youtube.com` record and reopening Controllers re-discovered it as a new
+  enabled record. Live filter typing in the signed UI runner did not enter text
+  (XCUITest focus/keystroke issue); the deterministic fixture filter test
+  passes. Live active-exclusion re-election was not reproduced without a test
+  hook; `testDroppingExcludedActiveTabDoesNotPause` covers the no-pause path.
+  Sonos was verified visually only; no Sonos playback command was sent.
 
 ## Known limitations
 

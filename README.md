@@ -49,6 +49,18 @@ Beardie tries to automatically guess which *player* it should control for you. W
 
 When several players are playing, a play/pause action pauses the other players and leaves the selected player as the target of the toggle. Matched players are paused through the macOS Now Playing system; unmatched browser tabs and Sonos rooms use their own adapters.
 
+### Controllers
+
+The `Controllers` pane in Preferences lists players that Beardie has discovered automatically, in three groups:
+
+- **Apps** — native applications exposed through the macOS Now Playing system.
+- **Web Players** — browser sites that publish media through the Beardie Now Playing extension. One row represents the exact site host, for example `youtube.com` or `music.youtube.com`.
+- **Sonos** — rooms discovered on the local network.
+
+Each native or web row has a checkbox and a trash button. Unchecking the checkbox excludes the controller from player selection, media keys, automatic pause-all, the status menu and player switching; Beardie does not pause the excluded player, and if it was active the next eligible player is selected. The state is saved between launches. The trash button forgets a controller after confirmation; if Beardie discovers it again, it returns to its alphabetical place. Sonos rooms are live, have only the existing enable checkbox, and never show a trash button.
+
+The **Filter** field above the list searches controller names and subtitles case-insensitively. Empty groups are hidden, and the filter itself is not saved.
+
 ### Keyboard Shortcuts
 
 Beardie comes with a handy list of Keyboard Shortcuts that can be configured under the `Shortcuts` tab of the Beardie Preferences. Here is a default setting:

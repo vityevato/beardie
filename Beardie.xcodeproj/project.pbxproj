@@ -8,6 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		AA1000000000000000000001 /* BSStrategiesPreferencesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */; };
+		AA2000000000000000000001 /* ControllerRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000011 /* ControllerRegistry.swift */; };
+		AA2000000000000000000002 /* ControllersPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000012 /* ControllersPaneView.swift */; };
+		AA2000000000000000000003 /* ControllersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000013 /* ControllersStore.swift */; };
+		AA2000000000000000000004 /* ControllersSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000014 /* ControllersSearchField.swift */; };
+		AA2000000000000000000005 /* ControllerRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000015 /* ControllerRowView.swift */; };
+		AA2000000000000000000006 /* ControllerIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000016 /* ControllerIconView.swift */; };
+		AA2000000000000000000007 /* ControllerRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000017 /* ControllerRegistryTests.swift */; };
 		AA1000000000000000000003 /* BSBrowserExtensionsController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000004 /* BSBrowserExtensionsController.swift */; };
 		AA1000000000000000000005 /* GeneralPreferencesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000006 /* GeneralPreferencesUITests.swift */; };
 		0301233A1868B1F90080115F /* Defaults.plist in Resources */ = {isa = PBXBuildFile; fileRef = 030123391868B1F90080115F /* Defaults.plist */; };
@@ -111,7 +118,6 @@
 		65AA828D239C349A000442A2 /* ExtensionsMaintenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65AA828C239C349A000442A2 /* ExtensionsMaintenance.swift */; };
 		65AD1ECE1FB242C900851F0B /* EHExecuteBlockDelayed.m in Sources */ = {isa = PBXBuildFile; fileRef = 650781171FAF43E600A0902A /* EHExecuteBlockDelayed.m */; };
 		65ADE6051D169D0C000C29F1 /* EHVerticalCenteredTextField.m in Sources */ = {isa = PBXBuildFile; fileRef = 65ADE6041D169D0C000C29F1 /* EHVerticalCenteredTextField.m */; };
-		65B1665F1ED2CCEC00646F9A /* BSStrategiesPreferencesViewController.xib in Resources */ = {isa = PBXBuildFile; fileRef = 65B1665D1ED2CCEC00646F9A /* BSStrategiesPreferencesViewController.xib */; };
 		65B166621ED4C82700646F9A /* CoreAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 65E567071B76104300AD2D46 /* CoreAudio.framework */; };
 		65B166641ED58E3700646F9A /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 65B166631ED58E3700646F9A /* AudioToolbox.framework */; };
 		65B32B8E1AD99D1600F696B9 /* TabAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 65B32B8D1AD99D1600F696B9 /* TabAdapter.m */; };
@@ -381,6 +387,13 @@
 
 /* Begin PBXFileReference section */
 		AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BSStrategiesPreferencesViewController.swift; sourceTree = "<group>"; };
+		AA2000000000000000000011 /* ControllerRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerRegistry.swift; sourceTree = "<group>"; };
+		AA2000000000000000000012 /* ControllersPaneView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersPaneView.swift; sourceTree = "<group>"; };
+		AA2000000000000000000013 /* ControllersStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersStore.swift; sourceTree = "<group>"; };
+		AA2000000000000000000014 /* ControllersSearchField.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersSearchField.swift; sourceTree = "<group>"; };
+		AA2000000000000000000015 /* ControllerRowView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerRowView.swift; sourceTree = "<group>"; };
+		AA2000000000000000000016 /* ControllerIconView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerIconView.swift; sourceTree = "<group>"; };
+		AA2000000000000000000017 /* ControllerRegistryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerRegistryTests.swift; sourceTree = "<group>"; };
 		AA1000000000000000000004 /* BSBrowserExtensionsController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BSBrowserExtensionsController.swift; sourceTree = "<group>"; };
 		AA1000000000000000000006 /* GeneralPreferencesUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GeneralPreferencesUITests.swift; sourceTree = "<group>"; };
 		0146AA8F358926C732A8C9E5 /* BSShortcutRecorderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BSShortcutRecorderView.swift; sourceTree = "<group>"; };
@@ -526,7 +539,6 @@
 		65ABBAA81D1FDC5400F882CE /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		65ADE6031D169D0C000C29F1 /* EHVerticalCenteredTextField.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EHVerticalCenteredTextField.h; sourceTree = "<group>"; };
 		65ADE6041D169D0C000C29F1 /* EHVerticalCenteredTextField.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = EHVerticalCenteredTextField.m; sourceTree = "<group>"; };
-		65B1665D1ED2CCEC00646F9A /* BSStrategiesPreferencesViewController.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = BSStrategiesPreferencesViewController.xib; sourceTree = "<group>"; };
 		65B166631ED58E3700646F9A /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		65B32B8C1AD99D1600F696B9 /* TabAdapter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TabAdapter.h; sourceTree = "<group>"; };
 		65B32B8D1AD99D1600F696B9 /* TabAdapter.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = TabAdapter.m; sourceTree = "<group>"; };
@@ -722,14 +734,26 @@
 			path = include;
 			sourceTree = "<group>";
 		};
+		AA2000000000000000000021 /* Controllers */ = {
+			isa = PBXGroup;
+			children = (
+				AA2000000000000000000012 /* ControllersPaneView.swift */,
+				AA2000000000000000000013 /* ControllersStore.swift */,
+				AA2000000000000000000014 /* ControllersSearchField.swift */,
+				AA2000000000000000000015 /* ControllerRowView.swift */,
+				AA2000000000000000000016 /* ControllerIconView.swift */,
+			);
+			path = Controllers;
+			sourceTree = "<group>";
+		};
 		0369231B1862934000E04DDB /* Preferences */ = {
 			isa = PBXGroup;
 			children = (
 				0369231C1862936600E04DDB /* GeneralPreferencesViewController.h */,
 				0369231D1862936600E04DDB /* GeneralPreferencesViewController.m */,
 				65EE28A01AB6003800EFC886 /* GeneralPreferencesView.xib */,
-				65B1665D1ED2CCEC00646F9A /* BSStrategiesPreferencesViewController.xib */,
 				AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */,
+				AA2000000000000000000021 /* Controllers */,
 				653BCACF1AB25DAC0034D27F /* ShortcutsPreferencesViewController.h */,
 				653BCAD01AB25DAC0034D27F /* ShortcutsPreferencesViewController.m */,
 				65EE28A31AB6003B00EFC886 /* ShortcutsPreferencesView.xib */,
@@ -984,6 +1008,7 @@
 				E1A2B3C4D5E6F708192A3B4C /* BrowserTargetResolver.swift */,
 				B7C8D9E0F1A2B3C4D5E6F708 /* BrowserBridgeTabAdapter.swift */,
 				A7B8C9D0E1F2031425364758 /* NowPlayingNativeTabAdapter.swift */,
+				AA2000000000000000000011 /* ControllerRegistry.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1192,6 +1217,7 @@
 				3763528BF58BECAC78B16609 /* NowPlayingTests.swift */,
 				A7F6E5D4C3B2A1908F7E6D54 /* CommandRouterTests.swift */,
 				8E33272D04E0BAE8B12EAE64 /* BrowserBridgeTests.swift */,
+				AA2000000000000000000017 /* ControllerRegistryTests.swift */,
 			);
 			path = BeardedSpiceTests;
 			sourceTree = "<group>";
@@ -1741,7 +1767,6 @@
 				65EE289E1AB6003800EFC886 /* GeneralPreferencesView.xib in Resources */,
 				967933461855173100A49AC7 /* MainMenu.xib in Resources */,
 				65FBCE401EC0F98A004EFFC7 /* BSVolumeWindowController.xib in Resources */,
-				65B1665F1ED2CCEC00646F9A /* BSStrategiesPreferencesViewController.xib in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1962,6 +1987,12 @@
 				F1A2B3C4D5E6F708192A3B4D /* BrowserTargetResolver.swift in Sources */,
 				C8D9E0F1A2B3C4D5E6F70819 /* BrowserBridgeTabAdapter.swift in Sources */,
 				A7B8C9D0E1F2031425364759 /* NowPlayingNativeTabAdapter.swift in Sources */,
+				AA2000000000000000000001 /* ControllerRegistry.swift in Sources */,
+				AA2000000000000000000002 /* ControllersPaneView.swift in Sources */,
+				AA2000000000000000000003 /* ControllersStore.swift in Sources */,
+				AA2000000000000000000004 /* ControllersSearchField.swift in Sources */,
+				AA2000000000000000000005 /* ControllerRowView.swift in Sources */,
+				AA2000000000000000000006 /* ControllerIconView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1976,6 +2007,7 @@
 				E46BC5A51F49D9866D73CC4D /* NowPlayingTests.swift in Sources */,
 				F6E5D4C3B2A1908F7E6D5C43 /* CommandRouterTests.swift in Sources */,
 				5BCDA72714259BB61F49F54D /* BrowserBridgeTests.swift in Sources */,
+				AA2000000000000000000007 /* ControllerRegistryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

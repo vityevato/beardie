@@ -119,6 +119,16 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         }
     }
 
+    @objc(setExcludedNowPlayingBundleIdentifiers:)
+    func setExcludedNowPlayingBundleIdentifiers(_ bundleIdentifiers: [String]) {
+        DDLogInfo(
+            "setExcludedNowPlayingBundleIdentifiers: \(bundleIdentifiers.count)"
+        )
+        BSCService.shared.nowPlayingService.setExcludedBundleIdentifiers(
+            bundleIdentifiers
+        )
+    }
+
     @objc(prepareForClosingConnectionWithCompletion:)
     func prepareForClosingConnection(completion: @escaping () -> Void) {
 

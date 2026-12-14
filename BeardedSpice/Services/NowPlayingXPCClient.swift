@@ -34,6 +34,12 @@ final class NowPlayingXPCClient {
         connection.remoteObjectProxy as? BeardedSpiceControllersProtocol
     }
 
+    /// Sends the native bundle identifiers excluded in Controllers. The XPC
+    /// service skips them in pause-all.
+    func setExcludedBundleIdentifiers(_ bundleIdentifiers: [String]) {
+        proxy?.setExcludedNowPlayingBundleIdentifiers(bundleIdentifiers)
+    }
+
     func fetchSnapshot(
         force: Bool = false,
         completion: @escaping (Result<NowPlayingSnapshot, Error>) -> Void

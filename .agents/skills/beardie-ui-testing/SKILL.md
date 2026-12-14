@@ -11,7 +11,7 @@ description: Use when writing or running Beardie UI tests, capturing or inspecti
 - `BeardieUITests` — shared scheme; UI tests are intentionally not part of the normal unit-test scheme or CI.
 - `BeardieUITestCase.swift` — deterministic launch arguments, opening Preferences through the status bar item, selecting a Preferences tab, screenshot and accessibility-hierarchy helpers.
 - `ShortcutsPreferencesUITests.swift` — smoke test for the nine shortcut recorders, a record/clear test for `Play/Pause`, two Tab-navigation tests (keyboard navigation off/on), and the Shortcuts-pane screenshot capture.
-- `ControllersPreferencesUITests.swift` — Controllers-pane capture (with and without Sonos), optional Sonos room check, and repeated-open smoke test.
+- `ControllersPreferencesUITests.swift` — Controllers-pane captures for the empty state, a deterministic Apps/Web fixture, a live discovery capture, filter/no-match, checkbox persistence, forget confirmation, the Sonos-enabled capture, and a repeated-open smoke test. The live capture only reads discovered rows; it does not start or stop playback.
 - `GeneralPreferencesUITests.swift` — General-pane capture and checks for the extension button and removed legacy options.
 
 ## Inspecting UI (agent feedback loop)
@@ -71,9 +71,28 @@ Why the flags:
 ## Controllers pane
 
 `ControllersPreferencesUITests` opens Preferences, selects the Controllers tab
-and saves `controllers-pane.png` plus `controllers-pane-ax.txt`. The pane lists
-only Sonos rooms; `Web`, `Native` and "Unsupported Web Strategies" must not
-appear.
+and saves `controllers-pane-*.png` plus `controllers-pane-*-ax.txt`. The pane is
+SwiftUI hosted in the MASPreferences controller and contains three groups:
+
+- **Apps** — persistent native controllers;
+- **Web Players** — persistent browser sites identified by exact host;
+- **Sonos** — live rooms from `SonosRoomsController`.
+
+Groups are hidden when empty. Native/web rows have a Manage checkbox, an icon,
+a name/subtitle and a trash button; Sonos rows have only the existing checkbox
+and no trash button. The empty and no-match states are different texts.
+
+The capture tests pass a JSON fixture through
+`-ControllersRegistryFixture <path>`, which also disables live discovery so the
+Apps/Web rows are deterministic. The fixture path is created under
+`.tmp/ui-fixtures/`. `testCaptureLiveControllersPane` uses no fixture and
+captures whatever native/web/Sonos rows are currently discoverable; it skips
+when none exist. It never starts, stops, pauses, resumes or changes volume on a
+player. The Sonos capture uses an empty fixture plus `-SonosSupport YES`.
+
+The old NSTableView identifiers (`controllers.group`, `controllers.name`) are
+gone. Use the identifiers below; the `controllers.table` element is a SwiftUI
+scroll view, not an NSTableView.
 
 ## General pane
 
@@ -93,15 +112,39 @@ xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
   SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
 ```
 
-Unsigned layout capture with Sonos disabled:
+Unsigned empty-state capture with Sonos disabled:
 
 ```sh
 TEST_RUNNER_UI_SCREENSHOT_DIR="$PWD/.tmp/ui-screenshots/raw" \
 xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
   -configuration Debug -destination 'platform=OS X,arch=arm64' \
   -derivedDataPath .tmp/ui-tests/DerivedData \
-  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureControllersPaneWithoutSonos \
+  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureEmptyControllersPaneWithoutSonos \
   CODE_SIGNING_ALLOWED=NO \
+  GCC_PRECOMPILE_PREFIX_HEADER=NO \
+  SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
+```
+
+Unsigned deterministic Apps/Web fixture capture:
+
+```sh
+TEST_RUNNER_UI_SCREENSHOT_DIR="$PWD/.tmp/ui-screenshots/raw" \
+xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
+  -configuration Debug -destination 'platform=OS X,arch=arm64' \
+  -derivedDataPath .tmp/ui-tests/DerivedData \
+  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureControllersPaneWithFixture \
+  CODE_SIGNING_ALLOWED=NO \
+  GCC_PRECOMPILE_PREFIX_HEADER=NO \
+  SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
+```
+
+Signed live discovery capture (visual only; no playback control):
+
+```sh
+xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
+  -configuration Debug -destination 'platform=OS X,arch=arm64' \
+  -derivedDataPath .tmp/ui-sonos/DerivedData \
+  -only-testing:BeardieUITests/ControllersPreferencesUITests/testCaptureLiveControllersPane \
   GCC_PRECOMPILE_PREFIX_HEADER=NO \
   SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
 ```
@@ -117,11 +160,11 @@ xcodebuild test -project Beardie.xcodeproj -scheme BeardieUITests \
   SWIFT_PRECOMPILE_BRIDGING_HEADER=NO
 ```
 
-The Sonos test waits for the `Sonos` group and skips when no Sonos devices are
-discoverable; a skip is not a layout failure. Run the no-Sonos capture for a
-deterministic screenshot of the pane structure. If macOS shows a Local Network
-prompt on the first Sonos-enabled run, allow it manually: the UI test cannot
-dismiss a system permission dialog.
+The Sonos test waits for the `controllers.group.sonos` element and skips when no
+Sonos devices are discoverable; a skip is not a layout failure. Use the
+empty/fixture captures for deterministic pane-structure screenshots. If macOS
+shows a Local Network prompt on the first Sonos-enabled run, allow it manually:
+the UI test cannot dismiss a system permission dialog.
 
 ## Screenshots
 
@@ -129,7 +172,12 @@ A capture test saves `<pane>.png` into `UI_SCREENSHOT_DIR` (unsigned runner) or 
 
 ```sh
 Scripts/collect_ui_screenshots.sh before shortcuts-pane
-Scripts/collect_ui_screenshots.sh controllers controllers-pane
+Scripts/collect_ui_screenshots.sh controllers-empty controllers-pane-empty
+Scripts/collect_ui_screenshots.sh controllers-fixture controllers-pane-fixture
+Scripts/collect_ui_screenshots.sh controllers-live controllers-pane-live
+Scripts/collect_ui_screenshots.sh controllers-filter controllers-pane-filter
+Scripts/collect_ui_screenshots.sh controllers-no-matches controllers-pane-no-matches
+Scripts/collect_ui_screenshots.sh controllers-forget-alert controllers-forget-alert
 Scripts/collect_ui_screenshots.sh controllers-sonos controllers-pane-sonos
 Scripts/collect_ui_screenshots.sh general general-pane
 ```
@@ -180,12 +228,15 @@ The Shortcuts recorders expose stable identifiers:
 
 The status item is `statusItem`, and the status-menu Preferences item is `menu.preferences`. The Controllers pane uses:
 
-- `controllers.table` — the controllers table;
-- `controllers.group` — a group row (`Sonos`);
-- `controllers.name` — the name cell of a non-group row;
-- `controllers.enabled` — the enable checkbox of a non-group row.
+- `controllers.table` — the SwiftUI scroll view that contains the groups;
+- `controllers.search` — the `NSSearchField` Filter;
+- `controllers.group.apps`, `controllers.group.web`, `controllers.group.sonos` — group headers; the accessibility label includes the visible count;
+- `controllers.row.<id>` — one native/web row (`app:<bundle>` or `web:<host>`) or a Sonos row;
+- `controllers.enabled.<id>` — the Manage checkbox of a native/web row (and the Sonos checkbox);
+- `controllers.delete.<id>` — the trash button on native/web rows only;
+- `controllers.empty` — the empty or no-match message.
 
-Keep these identifiers stable; update the UI tests when a control is intentionally renamed. Use `staticTexts["Sonos"]` or the accessibility hierarchy to find Sonos rooms by their displayed names.
+Keep these identifiers stable; update the UI tests when a control is intentionally renamed. The fixture row IDs are `app:com.example.beardie.alpha`, `app:com.example.beardie.zulu`, `web:example.com` and `web:music.youtube.com`. Sonos rows use `sonos:<room name>`.
 
 The General pane uses `general.getExtensions` for the extension install button.
 
@@ -204,5 +255,6 @@ The General pane uses `general.getExtensions` for the extension install button.
 - The Tab test takes about 1.5–2 minutes because it walks all nine recorders in both directions.
 - `testRecordsAndClearsPlayPauseShortcut` records F19 with no modifier flags, then clears it. Using a no-modifier function key avoids leaving Command/Option/Control flags in the test runner, which previously leaked into the following Tab test and recorded Control-Tab into the next recorder.
 - A global hotkey press cannot be synthesized by the test runner on this machine: `CGPreflightPostEventAccess()` is `false`. Verify actual global triggering manually, or grant the runner Accessibility/Input Monitoring and add a separate test.
+- Controllers tests pass `-ControllersRegistryFixture <path>`; the fixture mode disables live native/web discovery, so captures do not depend on the machine's running players. Recreate the fixture file before each run; the app writes checkbox/forget changes back to that path.
 - Base launch arguments are network-neutral. Shortcuts tests add `-SonosSupport NO` to avoid the local-network prompt; Controllers tests opt into `-SonosSupport YES` or `NO` explicitly. Do not put a global Sonos off switch back into the shared base.
 - The test base class saves a full-screen screenshot and the accessibility hierarchy on assertion failures. Capture tests also save the PNG and AX hierarchy on success via `saveScreenshot` / `saveAccessibilityHierarchy`. Warnings and performance issues do not create failure artifacts.

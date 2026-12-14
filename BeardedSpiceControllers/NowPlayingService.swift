@@ -20,6 +20,8 @@ final class NowPlayingService {
     private let snapshotCache = NowPlayingSnapshotCache(ttl: 1.0)
     private let artworkCache = ArtworkCache(capacity: 16)
     private let electionController: ElectionController
+    private let exclusionLock = NSLock()
+    private var excludedBundleIdentifiers = Set<String>()
 
     private var lastError: String?
     private var lastRefreshAt: Date?
@@ -210,23 +212,11 @@ final class NowPlayingService {
         snapshot(force: true) { result in
             switch result {
             case .success(let snapshot):
-                let excluded = excludedBundleIdentifier?.lowercased()
-                var targets: [String] = []
-                var seen = Set<String>()
-
-                for client in snapshot.clients where client.isPlaying {
-                    guard let bundleIdentifier = client.effectiveBundleIdentifier else {
-                        continue
-                    }
-                    let key = bundleIdentifier.lowercased()
-                    if key == excluded {
-                        continue
-                    }
-                    guard seen.insert(key).inserted else {
-                        continue
-                    }
-                    targets.append(bundleIdentifier)
-                }
+                let targets = NowPlayingPauseOthersPolicy.targets(
+                    clients: snapshot.clients,
+                    excludingBundleIdentifier: excludedBundleIdentifier,
+                    excludedBundleIdentifiers: self.excludedBundleIdentifiersSnapshot()
+                )
 
                 if targets.isEmpty {
                     completion(NowPlayingPauseOthersResult(paused: [], failed: []))
@@ -238,6 +228,30 @@ final class NowPlayingService {
                 completion(NowPlayingPauseOthersResult(paused: [], failed: []))
             }
         }
+    }
+
+    /// Stores the native bundle identifiers excluded in Controllers. The set is
+    /// replaced atomically; pause-all reads it under the same lock.
+    func setExcludedBundleIdentifiers(_ bundleIdentifiers: [String]) {
+        let normalized = Set(
+            bundleIdentifiers
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        exclusionLock.lock()
+        excludedBundleIdentifiers = normalized
+        exclusionLock.unlock()
+        DDLogInfo(
+            "NowPlaying excluded bundles=\(normalized.count) "
+                + "[\(normalized.sorted().joined(separator: " | "))]"
+        )
+    }
+
+    private func excludedBundleIdentifiersSnapshot() -> Set<String> {
+        exclusionLock.lock()
+        let value = excludedBundleIdentifiers
+        exclusionLock.unlock()
+        return value
     }
 
     /// Cancels a running transaction and clears a possible election override.

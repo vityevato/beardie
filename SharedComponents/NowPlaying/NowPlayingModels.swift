@@ -310,6 +310,37 @@ struct NowPlayingPauseOthersResult: Codable, Equatable {
     let failed: [String]
 }
 
+/// Target selection for the XPC `pauseOthers` operation. Controllers excluded
+/// in the Controllers pane are skipped here as well as in the app-side pause-all
+/// inventory. Shared by the app and the controller service.
+enum NowPlayingPauseOthersPolicy {
+    static func targets(
+        clients: [NowPlayingClient],
+        excludingBundleIdentifier: String?,
+        excludedBundleIdentifiers: Set<String>
+    ) -> [String] {
+        let excluded = excludingBundleIdentifier?.lowercased()
+        let excludedSet = Set(excludedBundleIdentifiers.map { $0.lowercased() })
+        var targets: [String] = []
+        var seen = Set<String>()
+
+        for client in clients where client.isPlaying {
+            guard let bundleIdentifier = client.effectiveBundleIdentifier else {
+                continue
+            }
+            let key = bundleIdentifier.lowercased()
+            if key == excluded || excludedSet.contains(key) {
+                continue
+            }
+            guard seen.insert(key).inserted else {
+                continue
+            }
+            targets.append(bundleIdentifier)
+        }
+        return targets
+    }
+}
+
 /// Capabilities reported by the vendored MediaRemote adapter self-test.
 struct NowPlayingCapabilities: Codable, Equatable {
     let readClients: Bool

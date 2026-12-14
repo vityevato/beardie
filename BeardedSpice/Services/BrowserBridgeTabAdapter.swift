@@ -678,7 +678,6 @@ final class NowPlayingBrowserTabs: NSObject {
 
     @objc static func tabs() -> [BrowserBridgeTabAdapter] {
         let instances = BrowserBridgeService.shared.activeInstances
-        let now = Date()
         // Selection already refreshes the MediaRemote snapshot; this read uses
         // the same short TTL cache. System client metadata is an enrichment
         // only: a missing snapshot must not change bridge playback/selection.
@@ -689,11 +688,33 @@ final class NowPlayingBrowserTabs: NSObject {
         } else {
             clients = []
         }
+        return tabs(
+            instances: instances,
+            clients: clients,
+            disabledWebHosts: ControllerRegistry.shared.disabledWebHosts
+        )
+    }
+
+    /// Builds adapters for the given bridge state. Hosts disabled in
+    /// Controllers are removed here, so the status menu, player selection and
+    /// pause-all never see them. Registry exclusions are applied here rather
+    /// than during registry discovery, which keeps `lastSeen` current.
+    static func tabs(
+        instances: [BrowserBridgeInstance],
+        clients: [NowPlayingClient],
+        disabledWebHosts: Set<String>,
+        now: Date = Date()
+    ) -> [BrowserBridgeTabAdapter] {
         var current: [String: BrowserBridgeTabAdapter] = [:]
+        let disabledHosts = Set(disabledWebHosts.map { $0.lowercased() })
 
         cacheLock.lock()
         for instance in instances where now.timeIntervalSince(instance.lastUpdatedAt) <= maximumInstanceAge {
             for tab in instance.tabs where tab.mediaTitle != nil {
+                if let host = ControllerIdentity.normalizedWebHost(from: tab.url),
+                   disabledHosts.contains(host) {
+                    continue
+                }
                 let key = "\(instance.instanceId)#\(tab.tabId)"
                 let systemClient = BrowserTargetResolver.resolveClient(
                     instance: instance,
