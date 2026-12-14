@@ -59,6 +59,10 @@
 - (void)pauseOtherNowPlayingClientsExceptBundle:(NSString * _Nullable)bundleIdentifier
                                     completion:(void (^)(NSData * _Nonnull resultJSON))completion;
 
+/// Replaces the native bundle identifiers excluded in the Controllers pane.
+/// The controller service skips them in `pauseOtherNowPlayingClients...`.
+- (void)setExcludedNowPlayingBundleIdentifiers:(NSArray<NSString *> * _Nonnull)bundleIdentifiers;
+
 - (void)prepareForClosingConnectionWithCompletion:(void (^)(void))completion;
 
 @end

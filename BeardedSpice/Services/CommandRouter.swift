@@ -202,15 +202,25 @@ final class CommandRouter: NSObject {
     private let routing: NowPlayingRouting
     private let bridgeRouting: BrowserBridgeRouting
     private let sonosTabsProvider: () -> [TabAdapter]
+    private let disabledAppBundleIDsProvider: () -> Set<String>
+    private let disabledWebHostsProvider: () -> Set<String>
 
     init(
         routing: NowPlayingRouting = LiveNowPlayingRouting(),
         bridgeRouting: BrowserBridgeRouting = LiveBrowserBridgeRouting(),
-        sonosTabs: @escaping () -> [TabAdapter] = CommandRouter.liveSonosTabs
+        sonosTabs: @escaping () -> [TabAdapter] = CommandRouter.liveSonosTabs,
+        disabledAppBundleIDs: @escaping () -> Set<String> = {
+            ControllerRegistry.shared.disabledAppBundleIDs
+        },
+        disabledWebHosts: @escaping () -> Set<String> = {
+            ControllerRegistry.shared.disabledWebHosts
+        }
     ) {
         self.routing = routing
         self.bridgeRouting = bridgeRouting
         self.sonosTabsProvider = sonosTabs
+        self.disabledAppBundleIDsProvider = disabledAppBundleIDs
+        self.disabledWebHostsProvider = disabledWebHosts
         super.init()
     }
 
@@ -283,7 +293,13 @@ final class CommandRouter: NSObject {
     func pauseOtherPlayingPlayers(excluding selection: BSActiveTab?) -> Bool {
         let now = Date()
         let clients = routing.clients()
-        let browserPlayers = makeBrowserPlayers(clients: clients, now: now)
+        let disabledBundles = Set(disabledAppBundleIDsProvider().map { $0.lowercased() })
+        let disabledHosts = disabledWebHostsProvider()
+        let browserPlayers = makeBrowserPlayers(
+            clients: clients,
+            now: now,
+            disabledWebHosts: disabledHosts
+        )
         // System First: a confident MediaRemote match is authoritative for
         // pause-all. A stale bridge playback state must not hide a player that
         // the system says is playing. Either source reporting "playing" keeps
@@ -304,7 +320,8 @@ final class CommandRouter: NSObject {
                 return nil
             }
             let key = bundle.lowercased()
-            guard !bridgeBundles.contains(key),
+            guard !disabledBundles.contains(key),
+                  !bridgeBundles.contains(key),
                   !NowPlayingNativeTabs.isBrowserBundle(bundle),
                   key != SonosTabAdapter.bundleId.lowercased()
             else {
@@ -342,7 +359,8 @@ final class CommandRouter: NSObject {
                 continue
             }
             let key = bundle.lowercased()
-            if exclusions.clientIdentifiers.contains(client.sourceIdentifier)
+            if disabledBundles.contains(key)
+                || exclusions.clientIdentifiers.contains(client.sourceIdentifier)
                 || exclusions.bundleIdentifiers.contains(key) {
                 continue
             }
@@ -433,10 +451,32 @@ final class CommandRouter: NSObject {
 
     // MARK: - Direct commands
 
+    private func isExcluded(client: NowPlayingClient) -> Bool {
+        guard let bundleIdentifier = client.effectiveBundleIdentifier else {
+            return false
+        }
+        return disabledAppBundleIDsProvider().contains(bundleIdentifier.lowercased())
+    }
+
+    private func isExcluded(bridge: BrowserBridgeTabAdapter) -> Bool {
+        guard let host = ControllerIdentity.normalizedWebHost(
+            from: bridge.bridgeTabSnapshot.url
+        ) else {
+            return false
+        }
+        return disabledWebHostsProvider().contains(host)
+    }
+
     /// Runs one targeted MediaRemote command for an already known client.
     /// Used by the generic native adapter when it is called through
     /// `BSActiveTab` rather than through the selection-based router methods.
     func perform(command: RoutedCommand, client: NowPlayingClient) -> Bool {
+        guard !isExcluded(client: client) else {
+            DDLogDebug(
+                "CommandRouter: excluded native client; command ignored"
+            )
+            return false
+        }
         guard routing.targetedCommandsAvailable else {
             DDLogDebug(
                 "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
@@ -463,6 +503,9 @@ final class CommandRouter: NSObject {
     /// client cannot pause directly but exposes `TogglePlayPause`, the toggle is
     /// safe because the client is playing.
     func performPause(for client: NowPlayingClient) -> Bool {
+        guard !isExcluded(client: client) else {
+            return false
+        }
         guard routing.targetedCommandsAvailable else {
             return false
         }
@@ -629,6 +672,12 @@ final class CommandRouter: NSObject {
     /// command, the targeted transaction fails, or a toggle/pause does not
     /// change the selected tab's state.
     func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        guard !isExcluded(bridge: bridge) else {
+            DDLogDebug(
+                "CommandRouter: excluded web controller; command ignored"
+            )
+            return false
+        }
         let cachedClient = bridge.systemClient
         var systemClient: NowPlayingClient?
         var plan: MediaRemotePlan?
@@ -750,6 +799,9 @@ final class CommandRouter: NSObject {
     /// mismatch, an unsupported Pause command, a failed transaction, or a
     /// transaction that leaves the selected tab playing.
     func performPause(for bridge: BrowserBridgeTabAdapter) -> Bool {
+        guard !isExcluded(bridge: bridge) else {
+            return false
+        }
         if let cachedClient = bridge.systemClient, routing.targetedCommandsAvailable {
             if let client = validatedSystemClient(
                 for: bridge,
@@ -1207,8 +1259,10 @@ final class CommandRouter: NSObject {
 
     private func makeBrowserPlayers(
         clients: [NowPlayingClient],
-        now: Date
+        now: Date,
+        disabledWebHosts: Set<String>
     ) -> [BrowserPlayer] {
+        let disabledHosts = Set(disabledWebHosts.map { $0.lowercased() })
         var players: [BrowserPlayer] = []
         for instance in bridgeRouting.activeInstances {
             let age = now.timeIntervalSince(instance.lastUpdatedAt)
@@ -1216,6 +1270,10 @@ final class CommandRouter: NSObject {
                 continue
             }
             for tab in instance.tabs where tab.mediaTitle != nil {
+                if let host = ControllerIdentity.normalizedWebHost(from: tab.url),
+                   disabledHosts.contains(host) {
+                    continue
+                }
                 let client = BrowserTargetResolver.resolveClient(
                     instance: instance,
                     tab: tab,

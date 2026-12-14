@@ -4,7 +4,7 @@
 - Stage: 2 of the `beardie-nowplaying-transition-plan`; Stage 6 update:
   2026-12-10; System First metadata update: 2026-12-13; System First artwork
   update: 2026-12-13; System First commands and preferred-interval page seek
-  update: 2026-12-13.
+  update: 2026-12-13; web controller discovery update: 2026-12-14.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
   extensions.
@@ -109,6 +109,29 @@ in `docs/adapter-application-activation.md`.
 The service installs the native messaging manifest for
 `BS_CHROME_NOWPLAYING_EXTENSION_ID`; Safari uses the app extension instead of a
 Chrome native messaging manifest.
+
+## Web player discovery and the Controllers registry
+
+`ControllerRegistry` discovers web players from
+`BrowserBridgeService.activeInstances` on every `state` message, when the
+Controllers pane opens and when `AppDelegate.refreshTabs` runs. Only tabs with
+`mediaTitle != nil` create records, matching the player-source rule.
+
+- Identity is the exact host from `tab.url`: lower-case, no leading `www.`,
+  Unicode IDN and a non-standard port when present. Browsers are not part of the
+  identity, so the same site in Chrome and Safari is one row.
+- The row name is the host. The subtitle is the last observed page `title`;
+  when the latest observation has no title the row uses `Web player`.
+- Tabs without a URL/host are not registered and log a debug line.
+- A tab that is not currently playing still creates or updates its controller;
+  the enabled/disabled flag is independent of playback.
+- Excluding a host in Controllers removes all tabs of that host from player
+  selection, the status menu, pause-all and player switching. The registry does
+  not stop the page and does not send a browser command when the exclusion is
+  applied.
+- The browser bridge protocol and extension JavaScript are unchanged. Discovery
+  is app-side; disabled hosts are filtered by `NowPlayingBrowserTabs` and
+  `CommandRouter`.
 
 ## WebSocket protocol
 
@@ -540,6 +563,12 @@ for each dev session.
   `isPlaying=YES`. A further toggle paused through the system path with
   `post-check ... playing=false result=match`. `logState` ended with
   `NowPlaying health: adapter=true, targeted=true, clients=2, error=none`.
+
+- Web controller discovery (2026-12-14): `BeardieTests` covers exact host
+  identity across browsers, `www.` removal, case/IDN/port normalization,
+  `music.youtube.com` versus `youtube.com`, tabs without a host, disabled-host
+  filtering in `NowPlayingBrowserTabs` and pause-all, and the Controllers UI
+  fixture. The extension JavaScript and wire protocol are unchanged.
 
 ## Known limitations
 

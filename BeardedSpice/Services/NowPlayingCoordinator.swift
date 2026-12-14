@@ -30,6 +30,12 @@ final class NowPlayingCoordinator: NSObject {
     private static let healthTTL: TimeInterval = 2
     private static let snapshotTTL: TimeInterval = 2
 
+    /// Posted on the main queue after a fresh snapshot is stored. The
+    /// Controllers registry observes it and refreshes discovery without polling.
+    @objc static let didUpdateSnapshotNotification = Notification.Name(
+        "NowPlayingCoordinatorDidUpdateSnapshot"
+    )
+
     // MARK: - Lifecycle
 
     /// Rebinds the coordinator to a new XPC connection. Called at launch and
@@ -50,12 +56,29 @@ final class NowPlayingCoordinator: NSObject {
         shared.snapshotDate = nil
         shared.lock.unlock()
 
+        // The controller service outlives app reconnects. Re-send the current
+        // Controllers exclusions before the startup reset and snapshot.
+        client.setExcludedBundleIdentifiers(
+            ControllerRegistry.shared.disabledAppBundleIDs.sorted()
+        )
+
         // A reconnect can leave a stale election override behind. The reset
         // also refreshes the adapter capabilities in the service.
         client.reset { success in
             DDLogInfo("NowPlaying reset after connection: \(success ? "OK" : "failed")")
             shared.refresh()
         }
+    }
+
+    /// Sends the current Controllers exclusions to the controller service.
+    /// Called on launch/reconnect and after every checkbox change.
+    @objc static func sendExcludedBundleIdentifiers() {
+        guard isEnabled, let client = currentClient() else {
+            return
+        }
+        client.setExcludedBundleIdentifiers(
+            ControllerRegistry.shared.disabledAppBundleIDs.sorted()
+        )
     }
 
     /// Writes the current sources and health to the log (debug command).
@@ -366,6 +389,13 @@ final class NowPlayingCoordinator: NSObject {
         self.snapshot = snapshot
         self.snapshotDate = Date()
         lock.unlock()
+
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: Self.didUpdateSnapshotNotification,
+                object: nil
+            )
+        }
     }
 
     private static func currentClient() -> NowPlayingXPCClient? {

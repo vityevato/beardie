@@ -112,9 +112,10 @@ Every Stage 0.5 manual regression item passed on the signed Debug build.
 
 ## Next stages
 
-Stage 0.5 does not add MediaRemote, a LaunchAgent, or new XPC methods.
+Stage 0.5 did not add MediaRemote, a LaunchAgent, or new XPC methods.
 `NowPlayingService`, `ElectionController`, and the MediaRemote adapter arrive
-in Stages 1/4 according to the plan. Stage 1's read-only service is documented
+in Stages 1/4 according to the plan; the 4.0 controller exclusions are a later
+addition documented above. Stage 1's read-only service is documented
 in `docs/nowplaying-mediaremote-adapter.md`.
 
 Known behavior inherited from the original Objective-C code: if XPC is killed
@@ -142,3 +143,28 @@ override behind while the service is still alive.
 The XPC startup reset still covers the case when both processes are gone; that
 residual risk is accepted and listed in the recovery matrix in
 `docs/nowplaying-election-watchdog.md`.
+
+## Controller exclusions
+
+Beardie 4.0 adds one controller-service method to the existing protocol:
+
+```objc
+- (void)setExcludedNowPlayingBundleIdentifiers:
+    (NSArray<NSString *> * _Nonnull)bundleIdentifiers;
+```
+
+- The app sends the current set of native bundle identifiers disabled in the
+  Controllers pane at startup, after every XPC reconnect and after every
+  checkbox change. `NowPlayingXPCClient.setExcludedBundleIdentifiers(_:)`
+  wraps the call; `NowPlayingCoordinator.start(connection:)` sends it before
+  the startup reset and snapshot, and
+  `NowPlayingCoordinator.sendExcludedBundleIdentifiers()` sends it again when
+  the registry changes.
+- `NowPlayingService` normalizes the identifiers to lower-case, stores them in a
+  `Set<String>` guarded by its own lock, and replaces the whole set atomically.
+- `pauseOthers` uses `NowPlayingPauseOthersPolicy.targets` with the excluded
+  set, so an excluded native application is neither counted nor paused.
+  `getNowPlayingSnapshot` stays unfiltered, because the Controllers pane must
+  still see excluded applications and update their `lastSeen`.
+- Web exclusions never cross XPC: browser tabs are filtered inside the app by
+  `NowPlayingBrowserTabs` and `CommandRouter`. Sonos is unchanged.

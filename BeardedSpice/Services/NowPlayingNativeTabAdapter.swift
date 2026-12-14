@@ -221,16 +221,41 @@ final class NowPlayingNativeTabs: NSObject {
               let snapshot = NowPlayingCoordinator.snapshotSync() else {
             return []
         }
+        return tabs(
+            for: discoveryClients(in: snapshot),
+            disabledBundleIDs: ControllerRegistry.shared.disabledAppBundleIDs
+        )
+    }
 
+    /// Base discovery rules shared by the native player source and the
+    /// Controllers registry. Registry exclusions are applied by the callers so
+    /// a disabled controller still updates its name and `lastSeen`.
+    static func discoveryClients(
+        in snapshot: NowPlayingSnapshot,
+        bridgeInstances: [BrowserBridgeInstance] = BrowserBridgeService.shared.activeInstances,
+        isRunningRegularApplication: (String) -> Bool = liveIsRunningRegularApplication
+    ) -> [NowPlayingClient] {
+        discoveryClients(
+            from: snapshot.clients,
+            bridgeInstances: bridgeInstances,
+            isRunningRegularApplication: isRunningRegularApplication
+        )
+    }
+
+    static func discoveryClients(
+        from clients: [NowPlayingClient],
+        bridgeInstances: [BrowserBridgeInstance],
+        isRunningRegularApplication: (String) -> Bool = liveIsRunningRegularApplication
+    ) -> [NowPlayingClient] {
         let bridgeBundles = Set(
-            BrowserBridgeService.shared.activeInstances.compactMap {
+            bridgeInstances.compactMap {
                 $0.bundleIdentifier?.lowercased()
             }
         )
         var bestByBundle: [String: NowPlayingClient] = [:]
         var skippedPhantoms: Set<String> = []
 
-        for client in snapshot.clients {
+        for client in clients {
             guard let bundleIdentifier = client.effectiveBundleIdentifier,
                   !bundleIdentifier.isEmpty
             else {
@@ -238,9 +263,7 @@ final class NowPlayingNativeTabs: NSObject {
             }
             let normalizedBundle = bundleIdentifier.lowercased()
             guard !isExcluded(bundleIdentifier: normalizedBundle, bridgeBundles: bridgeBundles),
-                  NSRunningApplication
-                    .runningApplications(withBundleIdentifier: bundleIdentifier)
-                    .first?.activationPolicy == .regular
+                  isRunningRegularApplication(bundleIdentifier)
             else {
                 continue
             }
@@ -256,9 +279,45 @@ final class NowPlayingNativeTabs: NSObject {
             bestByBundle[normalizedBundle] = client
         }
 
+        if !skippedPhantoms.isEmpty {
+            DDLogDebug(
+                "NowPlayingNativeTabs: skipped phantom bundles=\(skippedPhantoms.count) "
+                    + "[\(skippedPhantoms.sorted().joined(separator: " | "))]"
+            )
+        }
+        return bestByBundle.values.sorted {
+            ($0.effectiveBundleIdentifier ?? "") < ($1.effectiveBundleIdentifier ?? "")
+        }
+    }
+
+    /// Builds adapters for already discoverable clients, filtering the bundle
+    /// identifiers the user excluded in Controllers.
+    static func tabs(
+        for clients: [NowPlayingClient],
+        disabledBundleIDs: Set<String>
+    ) -> [NowPlayingNativeTabAdapter] {
+        let disabled = Set(disabledBundleIDs.map { $0.lowercased() })
+        var bestByBundle: [String: NowPlayingClient] = [:]
+        for client in clients {
+            guard let bundleIdentifier = client.effectiveBundleIdentifier,
+                  !bundleIdentifier.isEmpty
+            else {
+                continue
+            }
+            let normalizedBundle = bundleIdentifier.lowercased()
+            guard !disabled.contains(normalizedBundle) else {
+                continue
+            }
+            if let existing = bestByBundle[normalizedBundle],
+               score(client) <= score(existing) {
+                continue
+            }
+            bestByBundle[normalizedBundle] = client
+        }
+
         // Warm the shared artwork cache only for playing native clients. The
         // fetch is cached by the coordinator and never runs for every client
-        // in the snapshot. `tabs()` runs on the working queue, not the main
+        // in the snapshot. This method runs on the working queue, not the main
         // thread; a failure leaves the notification image empty.
         for client in bestByBundle.values where client.isPlaying {
             _ = NowPlayingCoordinator.artworkFileURL(for: client)
@@ -288,13 +347,13 @@ final class NowPlayingNativeTabs: NSObject {
             "NowPlayingNativeTabs: players=\(adapters.count) "
                 + "[\(adapters.map { $0.displayName }.joined(separator: " | "))]"
         )
-        if !skippedPhantoms.isEmpty {
-            DDLogDebug(
-                "NowPlayingNativeTabs: skipped phantom bundles=\(skippedPhantoms.count) "
-                    + "[\(skippedPhantoms.sorted().joined(separator: " | "))]"
-            )
-        }
         return adapters
+    }
+
+    static func liveIsRunningRegularApplication(_ bundleIdentifier: String) -> Bool {
+        NSRunningApplication
+            .runningApplications(withBundleIdentifier: bundleIdentifier)
+            .first?.activationPolicy == .regular
     }
 
     /// A native client is a player only when it is playing or carries track

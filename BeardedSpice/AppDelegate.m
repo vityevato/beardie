@@ -134,6 +134,7 @@ BOOL accessibilityApiEnabled = NO;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(prefChanged:) name: GeneralPreferencesAutoPauseChangedNoticiation object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(shortcutsDidChange:) name:BSShortcutsDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(shortcutRecordingDidChange:) name:BSShortcutRecordingDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(controllerRegistryDidChange:) name:[ControllerRegistry didChangeNotification] object:nil];
 
 
     // Application notifications
@@ -182,6 +183,7 @@ BOOL accessibilityApiEnabled = NO;
     }];
     
     _sonosRoomsController = SonosRoomsController.singleton;
+    [[ControllerRegistry shared] refreshDiscovery];
 
     _updater = [AppUpdater new];
     
@@ -207,6 +209,7 @@ BOOL accessibilityApiEnabled = NO;
     
     DDLogInfo(@"App should terminate request.");
     _terminating = YES;
+    [[ControllerRegistry shared] flush];
     [BrowserBridgeService stopIfRunning];
     
     static BOOL readyToTerminate = NO;
@@ -615,9 +618,37 @@ BOOL accessibilityApiEnabled = NO;
     }
 }
 
+- (void)controllerRegistryDidChange:(NSNotification *)notification {
+    __weak typeof(self) wself = self;
+    dispatch_async(_workingQueue, ^{
+        __strong typeof(wself) sself = wself;
+        if (sself == nil) {
+            return;
+        }
+        [NowPlayingCoordinator sendExcludedBundleIdentifiers];
+        BOOL dropped = [ControllerExclusion dropExcludedActiveTabIn:sself.activeApp
+                                                             registry:[ControllerRegistry shared]];
+        if (dropped) {
+            // The excluded tab is already cleared without pause; select the
+            // next eligible player. With nothing left, activeTab stays nil.
+            [sself autoSelectTabWithForceFocused:NO];
+        }
+        else {
+            [sself refreshTabs:sself];
+        }
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            [sself setStatusMenuItemsStatus];
+        });
+    });
+}
+
 // must be invoked not on main queue
 - (void)refreshTabs:(id) sender
 {
+    // Keep the Controllers registry current from the same events that rebuild
+    // the player menu. The registry filters its own state so disabled rows
+    // still refresh their lastSeen; source composition reads the exclusions.
+    [[ControllerRegistry shared] refreshDiscovery];
     DDLogDebug(@"Refreshing tabs...");
     __weak typeof(self) wself = self;
     @autoreleasepool {
@@ -814,7 +845,7 @@ BOOL accessibilityApiEnabled = NO;
     {
         NSViewController *generalViewController = [GeneralPreferencesViewController new];
         NSViewController *shortcutsViewController = [ShortcutsPreferencesViewController new];
-        NSViewController *strategiesViewController = [[BSStrategiesPreferencesViewController alloc] initWithNibName:@"BSStrategiesPreferencesViewController" bundle:nil];
+        NSViewController *strategiesViewController = [BSStrategiesPreferencesViewController new];
         NSArray *controllers = @[generalViewController, shortcutsViewController, strategiesViewController];
 
         NSString *title = BSLocalizedString(@"Preferences", @"Common title for Preferences window");
