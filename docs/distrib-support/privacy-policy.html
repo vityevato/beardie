@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Beardie Now Playing Privacy Policy</title>
+    <style>
+      body { font-family: sans-serif; line-height: 1.5; max-width: 46em; margin: 2em auto; padding: 0 1em; }
+      h1 { font-size: 1.5em; }
+      h2 { font-size: 1.15em; margin-top: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <h1>Beardie Now Playing Privacy Policy</h1>
+    <p><strong>Effective date:</strong> December 14, 2026 (update if published later).</p>
+
+    <p>This policy describes the Chrome extension <strong>Beardie Now Playing</strong> (the "extension"), the companion browser extension for the Beardie macOS application ("Beardie"). It explains what information the extension processes, how it is used, and the choices you have.</p>
+
+    <h2>Information the extension processes</h2>
+    <p>The extension processes the following information locally in your browser in order to connect browser media playback with Beardie:</p>
+    <ul>
+      <li>Tab titles, tab URLs, and active/focused tab and window information.</li>
+      <li>Media metadata and playback state exposed by web pages, including media title, artist, album, artwork URLs, playback state, position, duration, and whether a page contains active media.</li>
+      <li>A random local instance identifier and local connection diagnostic/status values stored in your browser's local extension storage.</li>
+      <li>Playback, seek, and tab/window commands sent to the extension by the locally running Beardie application.</li>
+    </ul>
+    <p>The extension does not ask for an account and does not collect your name, email address, payment information, health information, location, contacts, or passwords. It does not read form fields, and it does not use cookies, analytics, advertising identifiers, or telemetry.</p>
+
+    <h2>How information is used</h2>
+    <p>The extension uses this information only to:</p>
+    <ul>
+      <li>Identify browser tabs that are playing or can play media.</li>
+      <li>Relay tab and media state to the local Beardie application on the same Mac through the installed native messaging host and a loopback WebSocket connection.</li>
+      <li>Apply playback and tab/window commands received from Beardie, such as play, pause, next, previous, seek, and Raise/Hide.</li>
+      <li>Keep the local bridge status and a local instance identifier in browser-local storage.</li>
+    </ul>
+
+    <h2>Collection, sharing, and disclosure</h2>
+    <p>The developer does not collect, receive, store on a server, sell, rent, or share information processed by the extension. The extension does not send data to any external server. All extension code is bundled locally and there is no remote code, advertising, or tracking. Information is shared only with the locally running Beardie application on your computer, solely to provide the extension's functionality. Beardie may use artwork URLs from page metadata to display local media notifications; that processing happens in the local application, not on a developer server.</p>
+
+    <h2>Storage and retention</h2>
+    <p>Local extension data is stored in your Chrome profile's local extension storage and is not synchronized. It remains until you clear the extension's data, uninstall the extension, or remove the browser profile. The developer has no server-side copy to retain or delete.</p>
+
+    <h2>Permissions</h2>
+    <ul>
+      <li><strong>Tabs:</strong> to identify media tabs and activate or restore tabs/windows for Beardie's Raise/Hide feature.</li>
+      <li><strong>Native messaging:</strong> to reach the Beardie app's local bridge endpoint on your computer.</li>
+      <li><strong>Storage:</strong> to keep the local instance identifier and connection diagnostics in your browser profile.</li>
+      <li><strong>Alarms:</strong> to refresh state and reconnect the local bridge when Chrome suspends the extension's background service worker.</li>
+      <li><strong>Access to websites:</strong> media can play on any site, so the extension runs its content scripts on pages to detect media and Media Session state and to apply playback commands locally.</li>
+    </ul>
+
+    <h2>Security</h2>
+    <p>The extension communicates with Beardie only over the local loopback interface using an endpoint and token supplied by the locally installed native messaging host. It does not accept remote configuration or execute remotely hosted code.</p>
+
+    <h2>Children</h2>
+    <p>The extension is a companion utility for the Beardie application and is not directed to children. The developer does not knowingly collect personal information from children.</p>
+
+    <h2>Changes to this policy</h2>
+    <p>This policy may be updated to reflect changes to the extension or applicable requirements. The effective date at the top of this page will be updated when material changes are made.</p>
+
+    <h2>Contact</h2>
+    <p>Questions about this policy or the extension can be raised through the project's issue tracker: <a href="https://github.com/vityevato/beardie/issues">https://github.com/vityevato/beardie/issues</a>.</p>
+  </body>
+</html>
