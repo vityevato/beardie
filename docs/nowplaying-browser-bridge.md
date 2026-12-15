@@ -373,11 +373,11 @@ Source: `BrowserExtensions/nowplaying/`.
   only wake-up and reconnect mechanism; there is no app-side ping or second
   keepalive. When the worker is woken after being stopped, `connect()` plus
   `requestState` restore the socket and the media snapshot.
-- The manifest uses a fixed `key` so the extension ID is stable:
-  `gbkdkokkajlogmoiecfmbicbhkhalpog`. The matching
+- The manifest uses the existing Chrome Web Store item's public key as its
+  fixed `key` so the extension ID is stable:
+  `kcbddjdbhggfejihipchloknandfnkgb`. The matching
   `BS_CHROME_NOWPLAYING_EXTENSION_ID` is in `Config.xcconfig` and is included
-  in the native host allowed origins. The private key is not committed; keep
-  it with the release secrets.
+  in the native host allowed origins.
 - `Scripts/prepare-extensions.sh` produces `Beardie-NowPlaying.chrome` and its
   zip; this is the only browser extension packaged by the build.
 

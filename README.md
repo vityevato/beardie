@@ -24,7 +24,7 @@ For the source map, targets, key classes and dependency rules, start with [docs/
 
 **macOS 27 or greater required.**
 
-You can download the [latest release here](https://github.com/Stillness-2/beardie/releases/latest), or find a full list of all our [previously released binaries here](https://github.com/Stillness-2/beardie/releases).
+You can download the [latest release here](https://github.com/vityevato/beardie/releases/latest), or find a full list of all our [previously released binaries here](https://github.com/vityevato/beardie/releases).
 
 To control media in a browser, install the **Beardie Now Playing** extension:
 
