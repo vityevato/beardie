@@ -38,15 +38,15 @@ final class NowPlayingSafariHandler: NSObject, NSExtensionRequestHandling {
 
         // The app extension runs in its own process, so NSRunningApplication.current
         // is not Safari. Resolve the browser application explicitly.
-        let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first
-            ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.SafariTechnologyPreview").first
+        let safari = NSRunningApplication.runningApplications(withBundleIdentifier: BS_DEFAULT_SAFARI_BUBDLE_ID).first
+            ?? NSRunningApplication.runningApplications(withBundleIdentifier: BS_SAFARI_TECHPREVIEW_ID).first
 
         return [
             "port": port,
             "token": token,
             "protocolVersion": protocolVersion,
             "browser": "safari",
-            "bundleId": safari?.bundleIdentifier ?? "com.apple.Safari",
+            "bundleId": safari?.bundleIdentifier ?? BS_DEFAULT_SAFARI_BUBDLE_ID,
             "pid": safari?.processIdentifier ?? -1
         ]
     }

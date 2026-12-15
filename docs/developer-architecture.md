@@ -13,6 +13,7 @@ Detailed documents:
 - [XPC controller structure and lifecycle](nowplaying-controller-xpc.md)
 - [Election transactions and recovery](nowplaying-election-watchdog.md)
 - [Application activation and tab adapters](adapter-application-activation.md)
+- [Release build, signing, notarization and publishing](release.md)
 
 ## How to use this document
 
@@ -82,7 +83,7 @@ it is loaded only by the XPC-side adapter runner.
 | [`BeardieUITests/`](../BeardieUITests) | Local UI capture tests and Preferences smoke tests |
 | [`BeardieLaunchAtLogin/`](../BeardieLaunchAtLogin), [`restarter/`](../restarter), [`beardie-nm-connector/`](../beardie-nm-connector) | Login helper, relaunch helper and Chrome native messaging host |
 | [`Utils/`](../Utils) | Generic Objective-C helpers shared inside the app |
-| [`Scripts/`](../Scripts) | Build, extension, release and documentation-check scripts |
+| [`Scripts/`](../Scripts) | Build, extension, release and documentation-check scripts; see [`Scripts/README.md`](../Scripts/README.md). Root [`build-release.sh`](../build-release.sh) execs `Scripts/build-release.sh` for the full release, notarization and publish pipeline (`--no-notarize` skips notarization) |
 | [`Vendor/`](../Vendor), [`submodules/`](../submodules) | Vendored MediaRemote adapter and PocketSocket |
 | `build/`, `DerivedData/`, `CompilationCache.noindex/`, `.tmp/` | Generated or local artifacts; not source of truth |
 
@@ -327,6 +328,8 @@ developer-facing version with update triggers.
 | [Application activation and tab adapters](adapter-application-activation.md) | Raise/Hide, app activation, adding an adapter | `TabAdapter`, `runningSBApplication` or activation rules change |
 | [`.agents/skills/beardie-ui-testing/SKILL.md`](../.agents/skills/beardie-ui-testing/SKILL.md) | UI capture, Preferences screenshots, UI tests | UI test harness, panes, identifiers or commands change |
 | [`.agents/skills/beardie-safari-extension-testing/SKILL.md`](../.agents/skills/beardie-safari-extension-testing/SKILL.md) | Safari Web Extension E2E | Safari permission flow or E2E steps change |
+| [Release build, signing, notarization and publishing](release.md) | Release archive/export, signing verification, notarization, Sparkle signing, publish artifacts | Signing, bundle IDs, release script, verification, notarization or publish steps change |
+| [Scripts reference](../Scripts/README.md) | Need to run or change a script under `Scripts/` | Script arguments, modes, environment variables, outputs or workflows change |
 
 ## Known gaps
 

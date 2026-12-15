@@ -44,6 +44,8 @@ Start with [docs/developer-architecture.md](docs/developer-architecture.md) to f
 | Document | Read when | Update when |
 |---|---|---|
 | [docs/developer-architecture.md](docs/developer-architecture.md) | You need to find a target, source directory, key class or dependency | Targets, directories, key classes, flows or dependency rules change |
+| [docs/release.md](docs/release.md) | Release build, Developer ID signing, verification, notarization, Sparkle signing or publish artifacts | Signing, bundle IDs, release script, verification, notarization or publish steps change |
+| [Scripts/README.md](Scripts/README.md) | Need to run or change a script under `Scripts/` | Script arguments, modes, environment variables, outputs or workflows change |
 | [docs/nowplaying-target-resolver.md](docs/nowplaying-target-resolver.md) | Player selection, command routing, browser/native/Sonos player behavior | Selection, `CommandRouter`, source composition or Sonos discovery changes |
 | [docs/nowplaying-browser-bridge.md](docs/nowplaying-browser-bridge.md) | Browser bridge messages, Chrome/Safari extension lifecycle | Wire protocol, extension behavior or bridge state changes |
 | [docs/nowplaying-mediaremote-adapter.md](docs/nowplaying-mediaremote-adapter.md) | MediaRemote adapter, snapshot API, health gate | Adapter, XPC Now Playing API or health behavior changes |

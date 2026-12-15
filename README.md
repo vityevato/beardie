@@ -1,7 +1,3 @@
-# Announcement
-
-At the moment I do not build releases with fixes, as there is no possibility to notarize the application (my personal subscription to Apple Developer Program expired). :) But you can take sources from master branch and build the application by yourself.
-
 # Intro
 
 Beardie is a utility that allows you to control various media players with your keyboard. It is a fork of the [BeardedSpice project](https://github.com/beardedspice/beardedspice).
@@ -15,6 +11,8 @@ Requirements: macOS 27 or greater and a compatible Xcode.
 Dependencies are managed with Swift Package Manager. Open `Beardie.xcodeproj`, let Xcode resolve the packages, and build the `Beardie` scheme. CocoaPods and `pod install` are no longer used.
 
 For the source map, targets, key classes and dependency rules, start with [docs/developer-architecture.md](docs/developer-architecture.md). Detailed Now Playing and adapter documentation is in [docs/](docs/).
+
+Local builds read signing settings from `.devconfig.xcconfig`; copy `.devconfig.xcconfig.template` and set `BSC_SIGN` and `BSC_TEAM`. Run `./build-release.sh` from the repository root for the full release pipeline (archive, Developer ID export, verification, notarization, stapling and `publish/` artifacts); use `./build-release.sh --no-notarize` to skip notarization. See [docs/release.md](docs/release.md) for the release process and artifacts. Script usage is summarized in [Scripts/README.md](Scripts/README.md).
 
 # Users Guide
 

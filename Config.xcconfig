@@ -18,7 +18,7 @@ XC_CONSTANT_JS_FILE = $(OBJROOT)/constants.js
 XC_SPL = /
 
 BS_NAME = Beardie
-BS_COPYRIGHT = Copyright © 2021 Beardie. All rights reserved.
+BS_COPYRIGHT = Copyright © 2026 Beardie. All rights reserved.
 BS_VERSION = 4.0.0
 BS_BUILD = 86
 BS_CHANNEL =
@@ -26,11 +26,12 @@ BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/
 BS_HOMEPAGE = https:$(XC_SPL)/github.com/vityevato/beardie
 
 
-BS_ORG_ID                                   = com.calm-apps.mac
+BS_ORG_ID                                   = land.calm.mac
 
 BS_BUNDLE_ID                                = $(BS_ORG_ID).beardie
 BS_CONTROLLER_BUNDLE_ID                     = $(BS_BUNDLE_ID).controllers
 BS_LAUNCHER_BUNDLE_ID                       = $(BS_BUNDLE_ID).launcher
+BS_UITESTS_BUNDLE_ID                        = $(BS_BUNDLE_ID).uitests
 
 BS_GROUP                                    = $(DEVELOPMENT_TEAM).$(BS_BUNDLE_ID)
 BS_B_BUID_CONFIG                            = $(CONFIGURATION)

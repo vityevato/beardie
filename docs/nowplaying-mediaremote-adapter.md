@@ -200,8 +200,8 @@ compatibility fallbacks for macOS 13–26.
 ## Verification
 
 - Debug and Release builds of `Beardie` and `BeardieControllers`: succeeded.
-- Signed Debug build (`Apple Development`, team `TC3Q7MAJXF`): succeeded; the
-  embedded framework is signed with the app.
+- Signed Debug build (`Apple Development`, team from `.devconfig.xcconfig` /
+  `BSC_TEAM`): succeeded; the embedded framework is signed with the app.
 - `MediaRemoteAdapter` is not linked by the XPC executable
   (`otool -L` confirms no MediaRemote dependency).
 - Adapter checks:

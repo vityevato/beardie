@@ -40,9 +40,15 @@ or re-signing in the same session.
    from the build products directory is enough.
 2. Register exactly one appex:
 
+   The Safari appex bundle ID comes from `Config.xcconfig`
+   (`BS_NOWPLAYING_SAFARI_EXTENSION_BUNDLE_ID = $(BS_BUNDLE_ID).nowplaying.safari`).
+   Read it from the built appex instead of hardcoding it:
+
    ```sh
-   pluginkit -a "$PWD/DerivedData/Build/Products/Debug/Beardie.app/Contents/PlugIns/NowPlayingSafari.appex"
-   pluginkit -m -A -D -v -i com.calm-apps.mac.beardie.nowplaying.safari
+   APPEX="$PWD/DerivedData/Build/Products/Debug/Beardie.app/Contents/PlugIns/NowPlayingSafari.appex"
+   EXT_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APPEX/Contents/Info.plist")
+   pluginkit -a "$APPEX"
+   pluginkit -m -A -D -v -i "$EXT_BUNDLE_ID"
    ```
 
 3. Launch that app with:
@@ -106,7 +112,10 @@ app group. In ad-hoc/unsigned local builds the app group may not be honored, so
 the native `bridge` response can contain `port = 0` even though the app is
 running.
 
-- Prefer a signed Debug build with team `TC3Q7MAJXF` for Safari tests.
+- Prefer a signed Debug build with the signing identity and team configured
+  in `.devconfig.xcconfig` (`BSC_SIGN`, `BSC_TEAM`) for Safari tests.
+  The appex bundle ID follows `BS_ORG_ID` in `Config.xcconfig`; read it
+  from the built appex Info.plist as shown above.
 - Make sure the running app and the appex are from the same build/path and the
   app is still running.
 - Do not add test-only endpoint fallbacks to production code without an

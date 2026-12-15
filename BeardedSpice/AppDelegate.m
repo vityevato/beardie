@@ -149,7 +149,7 @@ BOOL accessibilityApiEnabled = NO;
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"BeardieDebugCommands"]) {
         [[NSDistributedNotificationCenter defaultCenter] addObserver:self
                                                             selector:@selector(debugCommand:)
-                                                                name:@"com.calm-apps.mac.beardie.debugCommand"
+                                                                name:BS_BUNDLE_ID @".debugCommand"
                                                               object:nil];
         DDLogInfo(@"Debug command notifications enabled");
     }

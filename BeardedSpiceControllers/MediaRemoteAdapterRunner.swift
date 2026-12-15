@@ -70,7 +70,7 @@ final class MediaRemoteAdapterRunner: MediaRemoteAdapterRunning {
 
     private let scriptURL: URL
     private let frameworkURL: URL
-    private let launchQueue = DispatchQueue(label: "com.calm-apps.mac.beardie.mediaremote-adapter")
+    private let launchQueue = DispatchQueue(label: BS_BUNDLE_ID + ".mediaremote-adapter")
     private let stateLock = NSLock()
     private var currentProcess: Process?
     private var currentRunCancelled = false

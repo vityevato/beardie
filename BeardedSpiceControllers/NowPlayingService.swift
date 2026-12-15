@@ -15,7 +15,7 @@ import Foundation
 /// election and transaction layer.
 final class NowPlayingService {
 
-    private let queue = DispatchQueue(label: "com.calm-apps.mac.beardie.nowplaying")
+    private let queue = DispatchQueue(label: BS_BUNDLE_ID + ".nowplaying")
     private let runner: MediaRemoteAdapterRunning?
     private let snapshotCache = NowPlayingSnapshotCache(ttl: 1.0)
     private let artworkCache = ArtworkCache(capacity: 16)

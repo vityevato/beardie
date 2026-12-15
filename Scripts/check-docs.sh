@@ -3,10 +3,14 @@
 # Mechanical documentation consistency checks.
 #
 # Verifies:
-# - required documentation files exist;
-# - relative Markdown links in README, AGENTS and docs resolve to real paths;
+# - required documentation files exist (including Scripts/README.md);
+# - relative Markdown links in README, AGENTS, docs, skills and Scripts/README.md
+#   resolve to real paths;
 # - every document listed in the AGENTS "Documentation map" exists;
-# - README still links to the developer architecture document.
+# - README still links to the developer architecture document;
+# - required Xcode target names exist in the project;
+# - the private team ID from a local .devconfig.xcconfig (when configured) is
+#   not present in repository files (the value itself is never printed).
 #
 # Semantic checks (does the prose match current behavior?) remain manual. See
 # AGENTS.md -> Documentation maintenance.
@@ -21,6 +25,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 python3 - "$REPO" <<'PY'
 from pathlib import Path
 from urllib.parse import unquote
+import os
 import re
 import sys
 
@@ -41,6 +46,7 @@ required = [
     "docs/adapter-application-activation.md",
     ".agents/skills/beardie-ui-testing/SKILL.md",
     ".agents/skills/beardie-safari-extension-testing/SKILL.md",
+    "Scripts/README.md",
 ]
 
 for relative in required:
@@ -52,6 +58,7 @@ markdown_files = [
     root / "AGENTS.md",
     *sorted((root / "docs").rglob("*.md")),
     *sorted((root / ".agents" / "skills").rglob("*.md")),
+    root / "Scripts" / "README.md",
 ]
 
 link_pattern = re.compile(r"\]\(([^)]+)\)")
@@ -161,6 +168,62 @@ if "docs/developer-architecture.md" not in readme:
         "README.md: developer architecture link is missing "
         "(docs/developer-architecture.md)"
     )
+
+# Privacy check: the private team ID from the local, gitignored
+# .devconfig.xcconfig must not appear in repository files. Never print the
+# value itself. Skip the check when the file is absent or uses a template
+# placeholder.
+devconfig = root / ".devconfig.xcconfig"
+if devconfig.is_file():
+    team_id = None
+    for line in devconfig.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        match = re.match(r"^BSC_TEAM\s*=\s*(.*?)\s*$", stripped)
+        if not match:
+            continue
+        value = match.group(1).split("//", 1)[0].strip()
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            value = value[1:-1]
+        team_id = value
+        break
+    if team_id and team_id not in {"Apple Development Team"}:
+        excluded_dirs = {
+            ".git",
+            ".tmp",
+            ".worktrees",
+            "build",
+            "Pods",
+            "DerivedData",
+            "xcuserdata",
+        }
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [name for name in dirnames if name not in excluded_dirs]
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                try:
+                    relative = path.relative_to(root)
+                except ValueError:
+                    continue
+                if relative.as_posix() == ".devconfig.xcconfig":
+                    continue
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    continue
+                # Skip binary files (including local Xcode/OS metadata).
+                if b"\x00" in data[:8192]:
+                    continue
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                if team_id in text:
+                    errors.append(
+                        "private team ID from .devconfig.xcconfig appears in: "
+                        f"{relative.as_posix()}"
+                    )
 
 if errors:
     print("Documentation check failed:\n", file=sys.stderr)
