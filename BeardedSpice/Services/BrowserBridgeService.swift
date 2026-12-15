@@ -43,7 +43,7 @@ final class BrowserBridgeService: NSObject {
         let payload: Data
     }
 
-    private let queue = DispatchQueue(label: "com.calm-apps.mac.beardie.browser-bridge")
+    private let queue = DispatchQueue(label: BS_BUNDLE_ID + ".browser-bridge")
     private let requestTimeout: TimeInterval
     private var server: PSWebSocketServer?
     private var port: UInt16 = 0

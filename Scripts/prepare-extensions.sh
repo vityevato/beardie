@@ -29,7 +29,10 @@ cp -vR "${EXTENSIONS}/nowplaying/icons" "${EXTENSION_NP}/icons"
 Template=$( cat "${EXTENSION_NP}/manifest.json" | sed "s/\"/\\\\\"/g" )
 eval "echo \"$Template\"" > "${EXTENSION_NP}/manifest.json" || exit 1
 cp -fpv "${XC_CONSTANT_JS_FILE}" "${EXTENSION_NP}/constants.js" || exit 1
-/usr/bin/ditto -c -k "$EXTENSION_NP" "${EXTENSION_NP}.zip"
+# Strip extended attributes (quarantine/Finder metadata) so the release zip
+# does not contain AppleDouble ._ entries from the local checkout.
+/usr/bin/xattr -cr "${EXTENSION_NP}" || exit 1
+/usr/bin/ditto -c -k --norsrc --noextattr "$EXTENSION_NP" "${EXTENSION_NP}.zip"
 
 echo "Done"
 

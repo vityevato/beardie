@@ -134,10 +134,10 @@ final class ControllerRegistry: NSObject {
     private let discoveryEnabled: Bool
     private let notificationCenter: NotificationCenter
     private let persistenceQueue = DispatchQueue(
-        label: "com.calm-apps.mac.beardie.controller-registry"
+        label: BS_BUNDLE_ID + ".controller-registry"
     )
     private let discoveryQueue = DispatchQueue(
-        label: "com.calm-apps.mac.beardie.controller-discovery"
+        label: BS_BUNDLE_ID + ".controller-discovery"
     )
     private var recordsByID: [String: ControllerRecord] = [:]
     private var observers: [NSObjectProtocol] = []

@@ -76,7 +76,8 @@ Builds:
 - `xcodebuild -scheme BeardieControllers -configuration Debug` — succeeded.
 - `xcodebuild -scheme Beardie -configuration Debug` — succeeded.
 - `xcodebuild -scheme Beardie -configuration Release` — succeeded.
-- Signed Debug build (`Apple Development`, team `TC3Q7MAJXF`) — succeeded.
+- Signed Debug build (`Apple Development`, team from `.devconfig.xcconfig` /
+  `BSC_TEAM`) — succeeded.
 
 Unit tests:
 

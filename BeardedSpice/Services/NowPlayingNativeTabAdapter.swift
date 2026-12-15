@@ -186,9 +186,9 @@ final class NowPlayingNativeTabs: NSObject {
     /// list also covers browsers without a connected bridge instance so they
     /// do not appear as native applications.
     private static let browserBundles: Set<String> = [
-        "com.apple.safari",
-        "com.apple.safaritechnologypreview",
-        "com.google.chrome",
+        BS_DEFAULT_SAFARI_BUBDLE_ID.lowercased(),
+        BS_SAFARI_TECHPREVIEW_ID.lowercased(),
+        BS_DEFAULT_CHROME_BUNDLE_ID.lowercased(),
         "com.google.chrome.canary",
         "org.chromium.chromium",
         "com.microsoft.edgemac",
@@ -206,7 +206,7 @@ final class NowPlayingNativeTabs: NSObject {
     /// System UI and non-player agents that may register with MediaRemote.
     private static let excludedBundles: Set<String> = [
         "com.sonos.maccontroller2",
-        "com.calm-apps.mac.beardie",
+        BS_BUNDLE_ID,
         "com.apple.controlcenter",
         "com.apple.systemuiserver",
         "com.apple.notificationcenterui",

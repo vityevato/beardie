@@ -97,7 +97,6 @@
 		656A00371C8AD41A00BD29F5 /* NSURL+Utils.m in Sources */ = {isa = PBXBuildFile; fileRef = 656A002E1C8AD41A00BD29F5 /* NSURL+Utils.m */; };
 		656A00381C8AD41A00BD29F5 /* NSURL+Utils.m in Sources */ = {isa = PBXBuildFile; fileRef = 656A002E1C8AD41A00BD29F5 /* NSURL+Utils.m */; };
 		656AFFF51C8ACDCF00BD29F5 /* BeardieControllers.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = 656AFFEA1C8ACDCF00BD29F5 /* BeardieControllers.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		657BE28B1F95576C0051EC8E /* MYAnonymousIdentity.m in Sources */ = {isa = PBXBuildFile; fileRef = 657BE2891F9553470051EC8E /* MYAnonymousIdentity.m */; };
 		657EAEA91AAAEB9300D00456 /* runningSBApplication.m in Sources */ = {isa = PBXBuildFile; fileRef = 657EAEA81AAAEB9300D00456 /* runningSBApplication.m */; };
 		6583E9EC23A6DDE700A9C91A /* BSSharedResources.m in Sources */ = {isa = PBXBuildFile; fileRef = 65384DBA2187BC5C0029D9E9 /* BSSharedResources.m */; };
 		658D643F1FA697A2004D1546 /* PSWebSocket.m in Sources */ = {isa = PBXBuildFile; fileRef = 658D642E1FA69705004D1546 /* PSWebSocket.m */; };
@@ -507,8 +506,6 @@
 		656AFFEA1C8ACDCF00BD29F5 /* BeardieControllers.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = BeardieControllers.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		656AFFF21C8ACDCF00BD29F5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		656AFFFF1C8AD3C800BD29F5 /* DDHidAppleMikey.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DDHidAppleMikey.h; sourceTree = "<group>"; };
-		657BE2891F9553470051EC8E /* MYAnonymousIdentity.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MYAnonymousIdentity.m; sourceTree = "<group>"; };
-		657BE28A1F9553480051EC8E /* MYAnonymousIdentity.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MYAnonymousIdentity.h; sourceTree = "<group>"; };
 		657EAEA71AAAEB9300D00456 /* runningSBApplication.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = runningSBApplication.h; sourceTree = "<group>"; };
 		657EAEA81AAAEB9300D00456 /* runningSBApplication.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = runningSBApplication.m; sourceTree = "<group>"; };
 		6583E9ED23A6DF2400A9C91A /* Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Bridging-Header.h"; sourceTree = "<group>"; };
@@ -562,7 +559,6 @@
 		65E6E0522370AC7A009C9448 /* beardie-nm-connector */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "beardie-nm-connector"; sourceTree = BUILT_PRODUCTS_DIR; };
 		65E6E0542370AC7A009C9448 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		65E6E05923721DDC009C9448 /* Scripts */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Scripts; sourceTree = "<group>"; };
-		65E6E05B237221B6009C9448 /* BeardieCertTemplate.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BeardieCertTemplate.h; sourceTree = "<group>"; };
 		65EF97742364F7A7000CC845 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.stringsdict; name = en; path = en.lproj/Localizable.stringsdict; sourceTree = "<group>"; };
 		65EF97752364F7A7000CC845 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		65F4AC0724953654000EB61F /* BeardieTests-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "BeardieTests-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -852,9 +848,6 @@
 		656A00241C8AD41A00BD29F5 /* Utils */ = {
 			isa = PBXGroup;
 			children = (
-				65E6E05B237221B6009C9448 /* BeardieCertTemplate.h */,
-				657BE28A1F9553480051EC8E /* MYAnonymousIdentity.h */,
-				657BE2891F9553470051EC8E /* MYAnonymousIdentity.m */,
 				655AACA51D3ABFAA00E316EA /* EHCCache.h */,
 				655AACA61D3ABFAA00E316EA /* EHCCache.m */,
 				655AACA71D3ABFAA00E316EA /* NSArray+Utils.h */,
@@ -1623,11 +1616,9 @@
 				TargetAttributes = {
 					6507C27920037DE5003D4B1A = {
 						CreatedOnToolsVersion = 9.2;
-						DevelopmentTeam = 5F2QV47DGC;
 						ProvisioningStyle = Automatic;
 					};
 					6507C280200381CE003D4B1A = {
-						DevelopmentTeam = 5F2QV47DGC;
 						ProvisioningStyle = Automatic;
 					};
 					653B09CE25D98146005C5807 = {
@@ -1636,7 +1627,6 @@
 					};
 					656AFFE91C8ACDCF00BD29F5 = {
 						CreatedOnToolsVersion = 7.2.1;
-						DevelopmentTeam = 5F2QV47DGC;
 						LastSwiftMigration = 1150;
 						ProvisioningStyle = Manual;
 						SystemCapabilities = {
@@ -1647,21 +1637,17 @@
 					};
 					65AA48F825F585A400D19C60 = {
 						CreatedOnToolsVersion = 12.4;
-						DevelopmentTeam = 5F2QV47DGC;
 						ProvisioningStyle = Manual;
 					};
 					65AA828F239D7E2F000442A2 = {
 						CreatedOnToolsVersion = 11.2.1;
-						DevelopmentTeam = 5F2QV47DGC;
 						ProvisioningStyle = Automatic;
 					};
 					65E6E0512370AC7A009C9448 = {
 						CreatedOnToolsVersion = 11.1;
-						DevelopmentTeam = 5F2QV47DGC;
 						ProvisioningStyle = Manual;
 					};
 					9679332B1855173100A49AC7 = {
-						DevelopmentTeam = 5F2QV47DGC;
 						LastSwiftMigration = 1110;
 						ProvisioningStyle = Manual;
 						SystemCapabilities = {
@@ -1677,7 +1663,6 @@
 						};
 					};
 					9679334C1855173100A49AC7 = {
-						DevelopmentTeam = 5F2QV47DGC;
 						LastSwiftMigration = 1140;
 						ProvisioningStyle = Manual;
 						TestTargetID = 9679332B1855173100A49AC7;
@@ -1942,7 +1927,6 @@
 				65B583692761390E00A62143 /* UserNotifications.swift in Sources */,
 				658D64411FA697A2004D1546 /* PSWebSocketDeflater.m in Sources */,
 				658D64451FA697A2004D1546 /* PSWebSocketServer.m in Sources */,
-				657BE28B1F95576C0051EC8E /* MYAnonymousIdentity.m in Sources */,
 				9679333C1855173100A49AC7 /* main.m in Sources */,
 				65D795C226440F6C00F4C713 /* SharedResources.swift in Sources */,
 				651146E32766876100353BFC /* UserNotification.swift in Sources */,
@@ -2219,7 +2203,7 @@
 					"@loader_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.calm-apps.mac.beardie.uitests";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BS_UITESTS_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = BeardieUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -2659,7 +2643,7 @@
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = TC3Q7MAJXF;
+				DEVELOPMENT_TEAM = "$(BSC_TEAM)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3020,7 +3004,7 @@
 				CODE_SIGN_IDENTITY = "$(BSC_SIGN)";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				DEVELOPMENT_TEAM = TC3Q7MAJXF;
+				DEVELOPMENT_TEAM = "$(BSC_TEAM)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -3079,7 +3063,7 @@
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = TC3Q7MAJXF;
+				DEVELOPMENT_TEAM = "$(BSC_TEAM)";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -3309,7 +3293,7 @@
 					"@loader_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.calm-apps.mac.beardie.uitests";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BS_UITESTS_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = BeardieUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -3358,7 +3342,7 @@
 					"@loader_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 27.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.calm-apps.mac.beardie.uitests";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BS_UITESTS_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = BeardieUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;

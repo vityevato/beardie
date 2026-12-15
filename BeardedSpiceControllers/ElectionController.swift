@@ -35,7 +35,7 @@ enum ElectionError: LocalizedError {
 /// separate transactions one after another.
 final class ElectionController {
 
-    private let queue = DispatchQueue(label: "com.calm-apps.mac.beardie.nowplaying.election")
+    private let queue = DispatchQueue(label: BS_BUNDLE_ID + ".nowplaying.election")
     private let runner: MediaRemoteAdapterRunning?
     private let stateLock = NSLock()
 
