@@ -55,5 +55,7 @@
 	<string>BeardieSuite.sdef</string>
 	<key>SUFeedURL</key>
 	<string>$(BS_UPDATE_APPCAST)</string>
+	<key>SUPublicEDKey</key>
+	<string>pkrlKiicqCxKbkwnBhc4vZzzHQ696b+uBtYaRQc88+w=</string>
 </dict>
 </plist>
