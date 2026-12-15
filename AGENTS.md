@@ -46,7 +46,6 @@ Start with [docs/developer-architecture.md](docs/developer-architecture.md) to f
 | [docs/developer-architecture.md](docs/developer-architecture.md) | You need to find a target, source directory, key class or dependency | Targets, directories, key classes, flows or dependency rules change |
 | [docs/nowplaying-target-resolver.md](docs/nowplaying-target-resolver.md) | Player selection, command routing, browser/native/Sonos player behavior | Selection, `CommandRouter`, source composition or Sonos discovery changes |
 | [docs/nowplaying-browser-bridge.md](docs/nowplaying-browser-bridge.md) | Browser bridge messages, Chrome/Safari extension lifecycle | Wire protocol, extension behavior or bridge state changes |
-| [docs/distrib-support/chrome-web-store-listing.md](docs/distrib-support/chrome-web-store-listing.md) | Chrome Web Store listing copy, privacy disclosures, screenshots, existing-item upload and review prep | Extension permissions, listing metadata, privacy policy or store submission flow change |
 | [docs/nowplaying-mediaremote-adapter.md](docs/nowplaying-mediaremote-adapter.md) | MediaRemote adapter, snapshot API, health gate | Adapter, XPC Now Playing API or health behavior changes |
 | [docs/nowplaying-controller-xpc.md](docs/nowplaying-controller-xpc.md) | XPC controller files, connections and lifecycle | Controller structure or lifecycle changes |
 | [docs/nowplaying-election-watchdog.md](docs/nowplaying-election-watchdog.md) | Election override transactions, targeted commands and recovery | Election, health or recovery behavior changes |
