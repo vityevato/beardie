@@ -419,7 +419,11 @@ in `Beardie.app/Contents/PlugIns`.
   (`$(BS_BUNDLE_ID).nowplaying.safari`); use the built appex Info.plist when
   registering or inspecting it with `pluginkit`.
 - Resources are copied into the appex by a target shell-script phase:
-  `manifest.json`, `shared/*.js`, `icons/*.png`.
+  `manifest.json`, `shared/*.js`, `icons/*.png`. The phase declares every
+  input and output path so Xcode re-runs it when shared JavaScript changes and
+  re-signs the appex afterwards; otherwise an incremental build changes the
+  sealed resources without updating `_CodeSignature`, Safari rejects the appex
+  signature, and the extension never starts.
 - Entitlements: sandbox + `$(BS_GROUP)`.
 
 Safari signing caveat: on macOS 27.2.1, Safari rejects Apple Development or

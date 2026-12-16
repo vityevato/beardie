@@ -1784,11 +1784,33 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/BrowserExtensions/nowplaying/safari/manifest.json",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/background.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/content.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/mediasession-main.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/utils.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-16.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-32.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-48.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-64.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-128.png",
 			);
 			name = "Copy Safari Web Extension resources";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/manifest.json",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/background.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/content.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/mediasession-main.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/utils.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-16.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-32.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-48.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-64.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-128.png",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
