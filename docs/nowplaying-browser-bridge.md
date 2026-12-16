@@ -340,7 +340,10 @@ registers the same file from the background with
 extension cannot declare `world: "MAIN"`. When registration is unavailable, the
 content script still uses its direct Media Session view and `document.title`.
 No page without a media element or Media Session metadata is exposed, so the
-`document.title` fallback alone does not create a player for every tab.
+`document.title` fallback alone does not create a player for every tab. An
+`audioActivity` object with `playing: false`, `mediaCount: 0` and
+`webAudioCount: 0` is normalized to absent, so the MAIN-world shim's periodic
+empty snapshot cannot turn a static page into a player.
 
 The app-side System First merge is described in
 [Now Playing target resolver and player sources](nowplaying-target-resolver.md#system-first-browser-metadata).
@@ -416,7 +419,11 @@ in `Beardie.app/Contents/PlugIns`.
   (`$(BS_BUNDLE_ID).nowplaying.safari`); use the built appex Info.plist when
   registering or inspecting it with `pluginkit`.
 - Resources are copied into the appex by a target shell-script phase:
-  `manifest.json`, `shared/*.js`, `icons/*.png`.
+  `manifest.json`, `shared/*.js`, `icons/*.png`. The phase declares every
+  input and output path so Xcode re-runs it when shared JavaScript changes and
+  re-signs the appex afterwards; otherwise an incremental build changes the
+  sealed resources without updating `_CodeSignature`, Safari rejects the appex
+  signature, and the extension never starts.
 - Entitlements: sandbox + `$(BS_GROUP)`.
 
 Safari signing caveat: on macOS 27.2.1, Safari rejects Apple Development or

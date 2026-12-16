@@ -68,7 +68,7 @@ it is loaded only by the XPC-side adapter runner.
 
 | Path | Responsibility |
 |---|---|
-| [`BeardedSpice/AppDelegate.m`](../BeardedSpice/AppDelegate.m) | Application lifecycle, status menu, player-source composition, `refreshTabs`, `autoSelectTabWithForceFocused`, XPC connection |
+| [`BeardedSpice/AppDelegate.swift`](../BeardedSpice/AppDelegate.swift) | Application lifecycle, status menu, player-source composition, `refreshTabs`, `autoSelectTabWithForceFocused`, XPC connection |
 | [`BeardedSpice/BSActiveTab.m`](../BeardedSpice/BSActiveTab.m) | The currently selected player and command dispatch through `CommandRouter`/`TabAdapter` |
 | [`BeardedSpice/TabAdapter.h`](../BeardedSpice/TabAdapter.h) | Base adapter contract for tabs, native apps, Sonos and bridge tabs |
 | [`BeardedSpice/runningSBApplication.m`](../BeardedSpice/runningSBApplication.m) | Shared application activation/hide and frontmost-window handling |
@@ -91,7 +91,7 @@ it is loaded only by the XPC-side adapter runner.
 
 | Component | Responsibility | Key dependencies | Used by |
 |---|---|---|---|
-| [`AppDelegate`](../BeardedSpice/AppDelegate.m) | App lifecycle, status menu, composing `playerTabs`, player selection and command entry points | `BSActiveTab`, `TabAdapter`, `NowPlayingCoordinator`, `BrowserBridgeService`, `SonosRoomsController`, Preferences controllers | Application runtime, AppleScript support |
+| [`AppDelegate`](../BeardedSpice/AppDelegate.swift) | App lifecycle, status menu, composing `playerTabs`, player selection and command entry points | `BSActiveTab`, `TabAdapter`, `NowPlayingCoordinator`, `BrowserBridgeService`, `SonosRoomsController`, Preferences controllers | Application runtime, AppleScript support |
 | [`BSActiveTab`](../BeardedSpice/BSActiveTab.m) | Stores the selected adapter, dispatches toggle/next/previous/favorite, shows notifications | `TabAdapter`, `CommandRouter`, `BSVolumeControlProtocol` | `AppDelegate` |
 | [`TabAdapter`](../BeardedSpice/TabAdapter.h) | Common player contract: metadata, playback state, activation, tab toggle and volume hooks | `runningSBApplication`, `BSTrack` | All player adapters |
 | [`runningSBApplication`](../BeardedSpice/runningSBApplication.m) | Activation/deactivation of the owning application, KVO on `isActive`, previous-app restore | AppKit, `NSRunningApplication` | `TabAdapter` and bridge/native players |
@@ -190,6 +190,27 @@ generic native players from the MediaRemote client list and Sonos rooms.
 Native and web players disabled in the Controllers pane are removed from both
 source lists, so selection, the status menu, media keys, pause-all and player
 switching never see them. Sonos keeps its existing `SonosRoom.enabled` path.
+
+### Working queue and status menu
+
+`AppDelegate` serializes player actions, selection and command dispatch on the
+`com.beardedspice.working.serial` queue. AppKit and the status menu stay on the
+main queue. The two queues never wait on each other synchronously:
+
+- system sleep/wake and session notifications enqueue work on the working queue
+  asynchronously instead of `dispatch_sync` from the main queue;
+- `refreshTabs` builds the ordered player list and `playingTabs` on the working
+  queue, then applies status-menu item changes on the main queue asynchronously;
+- player selection and player rotation read the working-queue-owned
+  `orderedPlayerTabs` snapshot instead of the `NSMenu`, and status checkmarks are
+  updated on main from a selection snapshot;
+- registry changes and menu actions update the status menu on the next main-queue
+  turn without waiting for main from the working queue.
+
+This matters because selection and command dispatch call activation, bridge and
+AppKit helpers that synchronously require the main queue. A synchronous wait from
+main into the working queue (for example during a sleep notification while a tab
+refresh is in progress) would deadlock both queues.
 
 ### Command routing
 
@@ -298,7 +319,7 @@ leaves no active player. Forget removes a record; it does not stop playback.
 
 | Change | Likely source files | Required docs/tests |
 |---|---|---|
-| Player selection or frontmost rules | `AppDelegate.m`, `NowPlayingCoordinator.swift` | `docs/nowplaying-target-resolver.md`, selection tests |
+| Player selection or frontmost rules | `AppDelegate.swift`, `NowPlayingCoordinator.swift` | `docs/nowplaying-target-resolver.md`, selection tests |
 | Command routing or capabilities | `CommandRouter.swift`, `BSActiveTab.m` | `docs/nowplaying-target-resolver.md`, `CommandRouterTests` |
 | Browser player metadata or system matching | `BrowserBridgeTabAdapter.swift`, `NowPlayingNativeTabAdapter.swift`, `BrowserTargetResolver.swift`, `NowPlayingBrowserTabs`, `NowPlayingCoordinator.swift`, `UserNotifications.swift` | `docs/nowplaying-target-resolver.md`, `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests`, `NowPlayingTests`, `NotificationArtworkTests` |
 | Browser bridge protocol/state | `SharedComponents/BrowserBridge/`, `BrowserBridgeService.swift`, `BrowserExtensions/nowplaying/` | `docs/nowplaying-browser-bridge.md`, `BrowserBridgeTests` |

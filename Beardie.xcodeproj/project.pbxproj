@@ -10,6 +10,7 @@
 		AA1000000000000000000001 /* BSStrategiesPreferencesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */; };
 		AA2000000000000000000001 /* ControllerRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000011 /* ControllerRegistry.swift */; };
 		AA4000000000000000000001 /* SonosTabAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4000000000000000000011 /* SonosTabAdapterTests.swift */; };
+		AA5000000000000000000001 /* AppDelegateQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5000000000000000000011 /* AppDelegateQueueTests.swift */; };
 		AA2000000000000000000002 /* ControllersPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000012 /* ControllersPaneView.swift */; };
 		AA2000000000000000000003 /* ControllersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000013 /* ControllersStore.swift */; };
 		AA2000000000000000000004 /* ControllersSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2000000000000000000014 /* ControllersSearchField.swift */; };
@@ -147,7 +148,7 @@
 		69C66F072602A65B6429D34E /* NowPlayingXPCClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A1EF6391D992FBC23E547D /* NowPlayingXPCClient.swift */; };
 		6AFD7B07359F9EF4FED6E13B /* BSShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C58FCDC84FC349897E1099F /* BSShortcuts.swift */; };
 		6E879AD47C8AEF7FABA93A31 /* env.m in Sources */ = {isa = PBXBuildFile; fileRef = E5536A04BE81540A68349955 /* env.m */; };
-		78D9F8101D808FCD0081E4EE /* BSAppleScriptSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = 78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.m */; };
+		78D9F8101D808FCD0081E4EE /* BSAppleScriptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.swift */; };
 		78D9F8121D808FD70081E4EE /* BeardieSuite.sdef in Resources */ = {isa = PBXBuildFile; fileRef = 78D9F8111D808FD70081E4EE /* BeardieSuite.sdef */; };
 		7B0F79326095BCEF3CAEFD38 /* test.m in Sources */ = {isa = PBXBuildFile; fileRef = 2E80BB8CFE4F17EB3DEDAF4F /* test.m */; };
 		7CEBA83D373E0C09E4580A48 /* MediaRemoteAdapterRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6BB87BFF0897D6F5107DEA4 /* MediaRemoteAdapterRunner.swift */; };
@@ -160,7 +161,7 @@
 		95EE243B2018B67D15ACCF21 /* CocoaLumberjack in Frameworks */ = {isa = PBXBuildFile; productRef = 80FA95FF44F86F21338F0F0C /* CocoaLumberjack */; };
 		967933301855173100A49AC7 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9679332F1855173100A49AC7 /* Cocoa.framework */; };
 		9679333C1855173100A49AC7 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 9679333B1855173100A49AC7 /* main.m */; };
-		967933431855173100A49AC7 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 967933421855173100A49AC7 /* AppDelegate.m */; };
+		967933431855173100A49AC7 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 967933421855173100A49AC7 /* AppDelegate.swift */; };
 		967933461855173100A49AC7 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 967933441855173100A49AC7 /* MainMenu.xib */; };
 		967933481855173100A49AC7 /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 967933471855173100A49AC7 /* Images.xcassets */; };
 		9679334F1855173100A49AC7 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9679334E1855173100A49AC7 /* XCTest.framework */; };
@@ -389,6 +390,7 @@
 		AA1000000000000000000002 /* BSStrategiesPreferencesViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BSStrategiesPreferencesViewController.swift; sourceTree = "<group>"; };
 		AA2000000000000000000011 /* ControllerRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllerRegistry.swift; sourceTree = "<group>"; };
 		AA4000000000000000000011 /* SonosTabAdapterTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SonosTabAdapterTests.swift; sourceTree = "<group>"; };
+		AA5000000000000000000011 /* AppDelegateQueueTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppDelegateQueueTests.swift; sourceTree = "<group>"; };
 		AA2000000000000000000012 /* ControllersPaneView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersPaneView.swift; sourceTree = "<group>"; };
 		AA2000000000000000000013 /* ControllersStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersStore.swift; sourceTree = "<group>"; };
 		AA2000000000000000000014 /* ControllersSearchField.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ControllersSearchField.swift; sourceTree = "<group>"; };
@@ -572,7 +574,7 @@
 		6D5C503BB43BF64B696E2089 /* Makefile */ = {isa = PBXFileReference; includeInIndex = 1; path = Makefile; sourceTree = "<group>"; };
 		6FC59A045B04665E5D7948F7 /* globals.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = globals.m; sourceTree = "<group>"; };
 		74C717201B8E4ABAAFE97845 /* NowPlayingTest.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = NowPlayingTest.h; sourceTree = "<group>"; };
-		78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = BSAppleScriptSupport.m; sourceTree = "<group>"; };
+		78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BSAppleScriptSupport.swift; sourceTree = "<group>"; };
 		78D9F8111D808FD70081E4EE /* BeardieSuite.sdef */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xml; path = BeardieSuite.sdef; sourceTree = "<group>"; };
 		7B06D7970596243B7E71EE3D /* reset.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = reset.m; sourceTree = "<group>"; };
 		7D5D9A9EB89B9FDEFEA98AFB /* MediaRemote.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MediaRemote.m; sourceTree = "<group>"; };
@@ -591,8 +593,7 @@
 		967933371855173100A49AC7 /* Beardie-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Beardie-Info.plist"; sourceTree = "<group>"; };
 		9679333B1855173100A49AC7 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
 		9679333D1855173100A49AC7 /* Beardie-Prefix.pch */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Beardie-Prefix.pch"; sourceTree = "<group>"; };
-		967933411855173100A49AC7 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; lineEnding = 0; path = AppDelegate.h; sourceTree = "<group>"; xcLanguageSpecificationIdentifier = xcode.lang.objcpp; };
-		967933421855173100A49AC7 /* AppDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; lineEnding = 0; path = AppDelegate.m; sourceTree = "<group>"; xcLanguageSpecificationIdentifier = xcode.lang.objc; };
+		967933421855173100A49AC7 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		967933471855173100A49AC7 /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Images.xcassets; sourceTree = "<group>"; };
 		9679334D1855173100A49AC7 /* BeardieTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BeardieTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9679334E1855173100A49AC7 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
@@ -1164,8 +1165,7 @@
 				6506A715237607F300DAC132 /* Beardie-Bridging-Header.h */,
 				65384DB8218760980029D9E9 /* BeardedSpice.entitlements */,
 				6519DAC2266D23690045C6B3 /* Components.entitlements */,
-				967933411855173100A49AC7 /* AppDelegate.h */,
-				967933421855173100A49AC7 /* AppDelegate.m */,
+				967933421855173100A49AC7 /* AppDelegate.swift */,
 				65D795BF2643FFE200F4C713 /* Services */,
 				65FBCE3B1EC0F8F3004EFFC7 /* UI */,
 				654D71A7268F60A1005774D5 /* Sonos */,
@@ -1181,7 +1181,7 @@
 				0BF06AE01C9513A800534083 /* BSTrack.m */,
 				65FF756A1B36CEDF00D81CA5 /* BSLaunchAtLogin.h */,
 				65FF756B1B36CEDF00D81CA5 /* BSLaunchAtLogin.m */,
-				78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.m */,
+				78D9F80F1D808FCD0081E4EE /* BSAppleScriptSupport.swift */,
 				967933471855173100A49AC7 /* Images.xcassets */,
 				967933361855173100A49AC7 /* Supporting Files */,
 			);
@@ -1214,6 +1214,7 @@
 				8E33272D04E0BAE8B12EAE64 /* BrowserBridgeTests.swift */,
 				AA2000000000000000000017 /* ControllerRegistryTests.swift */,
 				AA4000000000000000000011 /* SonosTabAdapterTests.swift */,
+				AA5000000000000000000011 /* AppDelegateQueueTests.swift */,
 			);
 			path = BeardedSpiceTests;
 			sourceTree = "<group>";
@@ -1783,11 +1784,33 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/BrowserExtensions/nowplaying/safari/manifest.json",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/background.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/content.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/mediasession-main.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/shared/utils.js",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-16.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-32.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-48.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-64.png",
+				"$(SRCROOT)/BrowserExtensions/nowplaying/icons/Icon-128.png",
 			);
 			name = "Copy Safari Web Extension resources";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/manifest.json",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/background.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/content.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/mediasession-main.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/shared/utils.js",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-16.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-32.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-48.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-64.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/icons/Icon-128.png",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1921,7 +1944,7 @@
 				0BF06AE51C9513A800534083 /* BSTrack.m in Sources */,
 				658D64461FA697A2004D1546 /* PSWebSocketUTF8Decoder.m in Sources */,
 				655AACAA1D3ABFAA00E316EA /* NSArray+Utils.m in Sources */,
-				967933431855173100A49AC7 /* AppDelegate.m in Sources */,
+				967933431855173100A49AC7 /* AppDelegate.swift in Sources */,
 				65ADE6051D169D0C000C29F1 /* EHVerticalCenteredTextField.m in Sources */,
 				65E567111B76AE3A00AD2D46 /* BSPreferencesWindowController.m in Sources */,
 				65B583692761390E00A62143 /* UserNotifications.swift in Sources */,
@@ -1956,7 +1979,7 @@
 				65B32B8E1AD99D1600F696B9 /* TabAdapter.m in Sources */,
 				655AACA91D3ABFAA00E316EA /* EHCCache.m in Sources */,
 				656A002F1C8AD41A00BD29F5 /* BSTimeout.m in Sources */,
-				78D9F8101D808FCD0081E4EE /* BSAppleScriptSupport.m in Sources */,
+				78D9F8101D808FCD0081E4EE /* BSAppleScriptSupport.swift in Sources */,
 				6508892223CB8D8400914FA1 /* GetExtensions.swift in Sources */,
 				1ABF4B7540A2D0953317F0AB /* BSShortcuts.swift in Sources */,
 				D93D01C5DA97B95BB2194641 /* BSShortcutRecorderView.swift in Sources */,
@@ -1996,6 +2019,7 @@
 				5BCDA72714259BB61F49F54D /* BrowserBridgeTests.swift in Sources */,
 				AA2000000000000000000007 /* ControllerRegistryTests.swift in Sources */,
 				AA4000000000000000000001 /* SonosTabAdapterTests.swift in Sources */,
+				AA5000000000000000000001 /* AppDelegateQueueTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
