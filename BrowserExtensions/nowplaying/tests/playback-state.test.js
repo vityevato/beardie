@@ -184,6 +184,51 @@ function installMainAudioShim(documentRoot, { nonce = "test-nonce" } = {}) {
   return { helloRequests, commands };
 }
 
+test("empty bridged metadata with zero audio activity does not create a player", async () => {
+  const content = loadContent({
+    title: "Certificates, Identifiers & Profiles - Apple Developer",
+  });
+  assert.equal(content.messages.at(-1)?.state, null);
+
+  content.postBridgedMetadata({
+    title: null,
+    artist: null,
+    album: null,
+    artworkURLs: [],
+    playbackState: null,
+    audioActivity: { playing: false, mediaCount: 0, webAudioCount: 0 },
+  });
+  await waitForState();
+
+  assert.equal(content.messages.at(-1)?.state, null);
+});
+
+test("clearing bridged metadata removes the page player", async () => {
+  const content = loadContent();
+  content.postBridgedMetadata({
+    title: "Certificates, Identifiers & Profiles - Apple Developer",
+    artist: null,
+    album: null,
+    artworkURLs: [],
+    playbackState: "paused",
+    audioActivity: { playing: false, mediaCount: 0, webAudioCount: 0 },
+  });
+  await waitForState();
+  assert.equal(content.messages.at(-1)?.state?.title, "Certificates, Identifiers & Profiles - Apple Developer");
+
+  content.postBridgedMetadata({
+    title: null,
+    artist: null,
+    album: null,
+    artworkURLs: [],
+    playbackState: null,
+    audioActivity: { playing: false, mediaCount: 0, webAudioCount: 0 },
+  });
+  await waitForState();
+
+  assert.equal(content.messages.at(-1)?.state, null);
+});
+
 test("bridged Media Session playbackState=playing wins with no media element", async () => {
   const content = loadContent();
   assert.equal(content.messages.at(-1)?.state, null);

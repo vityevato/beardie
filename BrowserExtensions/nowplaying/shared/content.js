@@ -122,12 +122,22 @@
     const playbackState = value.playbackState === "playing" || value.playbackState === "paused"
       ? value.playbackState
       : null;
-    const audioActivity = value.audioActivity && typeof value.audioActivity === "object"
+    const rawAudioActivity = value.audioActivity && typeof value.audioActivity === "object"
       ? {
           playing: Boolean(value.audioActivity.playing),
           mediaCount: Number(value.audioActivity.mediaCount) || 0,
           webAudioCount: Number(value.audioActivity.webAudioCount) || 0
         }
+      : null;
+    // The MAIN-world shim always attaches an audioActivity object, even when
+    // the page has no media. Treat an all-zero snapshot as absent so it cannot
+    // turn an ordinary page (via the document.title fallback) into a player.
+    const audioActivity = rawAudioActivity && (
+      rawAudioActivity.playing ||
+      rawAudioActivity.mediaCount > 0 ||
+      rawAudioActivity.webAudioCount > 0
+    )
+      ? rawAudioActivity
       : null;
     if (!title && !artist && !album && artworkURLs.length === 0 && !playbackState && !audioActivity) {
       return null;

@@ -340,7 +340,10 @@ registers the same file from the background with
 extension cannot declare `world: "MAIN"`. When registration is unavailable, the
 content script still uses its direct Media Session view and `document.title`.
 No page without a media element or Media Session metadata is exposed, so the
-`document.title` fallback alone does not create a player for every tab.
+`document.title` fallback alone does not create a player for every tab. An
+`audioActivity` object with `playing: false`, `mediaCount: 0` and
+`webAudioCount: 0` is normalized to absent, so the MAIN-world shim's periodic
+empty snapshot cannot turn a static page into a player.
 
 The app-side System First merge is described in
 [Now Playing target resolver and player sources](nowplaying-target-resolver.md#system-first-browser-metadata).
