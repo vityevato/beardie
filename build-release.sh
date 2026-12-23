@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Thin wrapper around Scripts/build-release.sh.
-# Run from the repository root: ./build-release.sh [options]
+# Run from the repository root: ./build-release.sh <tag> [options]
 # See ./build-release.sh --help for modes and flags.
 
 set -euo pipefail

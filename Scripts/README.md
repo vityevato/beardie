@@ -9,46 +9,73 @@ the release logic lives in one place. The detailed release procedure is in
 
 ## build-release.sh
 
-Builds, verifies, notarizes, and prepares publishable Beardie release
-artifacts. The root wrapper accepts the same arguments:
+Builds, verifies, notarizes, signs and prepares publishable Beardie release
+artifacts, updates the tracked Sparkle feed, and commits/tags the release. The
+root wrapper accepts the same arguments. The positional `<tag>` is required
+and determines the version, Xcode configuration and distribution channel:
 
 ```sh
-./build-release.sh                  # default full release
-./build-release.sh --no-notarize
-./build-release.sh --notarize-only
-./build-release.sh --verify-only
+./build-release.sh <tag>                  # default full release
+./build-release.sh <tag> --no-notarize
+./build-release.sh <tag> --notarize-only
+./build-release.sh <tag> --verify-only
+./build-release.sh <tag> --no-push
 ./build-release.sh --help
 ```
 
+Tag formats:
+
+- `v<major>.<minor>.<patch>` (for example `v4.0.0`) — `Release` configuration
+  (`Config.xcconfig`), stable feed `appcast-4.xml`.
+- `v<major>.<minor>.<patch>-beta.<n>` (for example `v4.0.0-beta.1`) — `Beta`
+  configuration (`Config-Beta.xcconfig`), beta feed `appcast-4-beta.xml`.
+
 Modes and flags:
 
-- **default (no arguments)** — full release pipeline: clean `xcodebuild
-  archive` (includes `Scripts/post-archive.sh`) → Developer ID
+- **default (tag only)** — full release pipeline: clean `xcodebuild archive`
+  with `-configuration <Release|Beta>` and `BS_VERSION`/`BS_BUILD` overrides
+  (includes `Scripts/post-archive.sh`) → Developer ID
   `xcodebuild -exportArchive` → signature/entitlement/bundle-ID verification
   → `xcrun notarytool submit --keychain-profile beardie-notary --wait` →
   `xcrun stapler staple/validate` → re-verification after stapling →
   `spctl --assess --type execute --verbose=4` → final `Beardie.app.zip` with
-  `ditto` → Sparkle EdDSA signing → `publish/` artifacts.
+  `ditto` → Sparkle EdDSA signing → `publish/` artifacts → update tracked
+  feed → commit only the feed and create annotated tag → push branch and tag
+  to `origin`.
 - **`--no-notarize`** — archive, export, verification, and the ordinary app
-  zip only. It skips notarization, stapling, `spctl`, Sparkle signing and
-  `publish/`, removes any stale `publish/`, and prints a notice that the
-  artifacts are not ready for publication.
+  zip only. It skips notarization, stapling, `spctl`, Sparkle signing,
+  `publish/`, the feed update, commit and tag; removes any stale `publish/`
+  and prints a notice that the artifacts are not ready for publication.
 - **`--notarize-only`** — verifies the already exported app, notarizes,
-  staples, re-verifies, runs `spctl`, creates the final zip, and builds
-  `publish/` without rebuilding the archive.
+  staples, re-verifies, runs `spctl`, creates the final zip, builds `publish/`,
+  updates the tracked feed and commits/tags the release without rebuilding the
+  archive.
 - **`--verify-only`** — verifies the already exported app without changing
   artifacts.
 - **`--notarize`** — alias for the default full mode.
-- **`--help`** — prints usage. Unknown options and conflicting mode flags fail
-  immediately.
+- **`--no-push`** — commit the updated feed and create the annotated tag
+  locally, but do not push the branch and tag to `origin`.
+- **`--help`** — prints usage. Unknown options, duplicate tags, invalid tags
+  and conflicting mode flags fail immediately.
+
+Full, `--no-notarize` and `--notarize-only` modes require a clean working tree
+and refuse an existing tag. Full and `--notarize-only` (unless `--no-push`) also
+require the current branch to be `master`. `BS_BUILD` is the Git commit count
+of the tagged release commit (`git rev-list --count HEAD` plus one for the
+feed commit, or `git rev-list --count <tag>` when the tag exists).
 
 Inputs and overrides:
 
 - `.devconfig.xcconfig` (gitignored) is local signing configuration copied
   from `.devconfig.xcconfig.template`; it must provide `BSC_SIGN` and
   `BSC_TEAM`. Real values are private and are never stored in the repository.
-- `Config.xcconfig` provides version/build, bundle IDs, app group, native
-  connector identifiers, Chrome extension ID, homepage, and appcast URL.
+- `Config.xcconfig` provides numeric placeholder values for
+  `BS_VERSION`/`BS_BUILD` (`0.0.0`/`1`, overridden by the script from `<tag>`
+  and Git), bundle IDs, app group,
+  native connector identifiers, Chrome extension ID, homepage, and stable
+  appcast URL. `Config-Beta.xcconfig` overrides `BS_CHANNEL` and
+  `BS_UPDATE_APPCAST` for the beta feed; `Config-Debug.xcconfig` points to the
+  beta feed for local debug builds.
 - `NOTARY_PROFILE` overrides the notary keychain profile name (default
   `beardie-notary`).
 - `SPARKLE_ACCOUNT` overrides the Sparkle EdDSA keychain account name
@@ -60,7 +87,7 @@ Inputs and overrides:
 Artifacts are written under `.tmp/release-<major>.<minor>/` (for 4.0:
 `.tmp/release-4.0/`):
 
-- `Beardie.xcarchive` — Release archive with dSYMs and
+- `Beardie.xcarchive` — selected-configuration archive with dSYMs and
   `Products/web-extensions/Beardie-NowPlaying.chrome.zip`;
 - `export/Beardie.app` — exported Developer ID app (stapled by the full
   pipeline);
@@ -71,13 +98,19 @@ Artifacts are written under `.tmp/release-<major>.<minor>/` (for 4.0:
   `ConfigConstants.h` when checked);
 - `publish/` (only after successful notarization or `--notarize-only`) —
   `Beardie.app.zip`, `Beardie-NowPlaying.chrome.zip`,
-  `release-notes-<major>.<minor>.md`, `appcast-<major>.xml`, and
-  `SHA256SUMS.txt`.
+  `release-notes-<major>.<minor>.md`, `appcast-<major>.xml` or
+  `appcast-<major>-beta.xml`, and `SHA256SUMS.txt`.
 
-The script never publishes to GitHub Releases or `gh-pages`. It uses
-`Scripts/prepare-extensions.sh` and `Scripts/post-archive.sh` through the
-Xcode build; see [`docs/release.md`](../docs/release.md) for the full contract,
-verification list, and Sparkle fallback behavior.
+In release-generating modes the script also updates the tracked feed
+`docs/distrib-support/appcast-<major>.xml` (stable) or
+`docs/distrib-support/appcast-<major>-beta.xml` (beta), commits only that change, creates
+the annotated tag named `<tag>`, and pushes branch plus tag by default. It does
+not upload assets to a GitHub Release or publish the release; the pushed tag
+triggers the existing draft-release workflow. It never pushes directly to
+`gh-pages`. The script uses `Scripts/prepare-extensions.sh` and
+`Scripts/post-archive.sh` through the Xcode build; see
+[`docs/release.md`](../docs/release.md) for the full contract, verification
+list, and Sparkle fallback behavior.
 
 ## prepare-build.sh
 

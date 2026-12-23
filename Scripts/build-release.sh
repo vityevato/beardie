@@ -3,19 +3,33 @@
 # Build, export, verify, notarize and publish a Beardie release.
 #
 # Usage (from repository root):
-#   ./build-release.sh                  full release: archive, export, verify,
-#                                       notarize, staple, Gatekeeper, final zip,
-#                                       publish/ artifacts (default)
-#   ./build-release.sh --no-notarize    archive, export, verify and app zip only;
-#                                       skips notarization, stapling, spctl and
-#                                       publish/ (not ready for publication)
-#   ./build-release.sh --notarize-only  notarize the already exported app and
-#                                       create publish/ artifacts
-#   ./build-release.sh --verify-only    verify the already exported app
+#   ./build-release.sh <tag>                  full release for <tag>: archive,
+#                                             export, verify, notarize, staple,
+#                                             Gatekeeper, final zip, publish/
+#                                             artifacts, feed commit and tag
+#                                             (default)
+#   ./build-release.sh <tag> --no-notarize    archive, export, verify and app
+#                                             zip only; skips notarization,
+#                                             stapling, spctl, publish/, commit
+#                                             and tag (not ready for publication)
+#   ./build-release.sh <tag> --notarize-only  notarize the already exported app,
+#                                             create publish/ artifacts and
+#                                             commit/tag the feed
+#   ./build-release.sh <tag> --verify-only    verify the already exported app
+#   ./build-release.sh <tag> --no-push        do not push the release branch and
+#                                             tag to origin
 #   ./build-release.sh --help
 #
+# <tag> is the single source of truth for version, configuration and channel:
+#   v<major>.<minor>.<patch>             Release configuration, stable feed
+#   v<major>.<minor>.<patch>-beta.<n>    Beta configuration, beta feed
+#
 # Signing identity and team are read from .devconfig.xcconfig (BSC_SIGN and
-# BSC_TEAM). Version, bundle IDs and app group are read from Config.xcconfig.
+# BSC_TEAM). Version and build number are not stored in Config.xcconfig:
+# build-release.sh derives BS_VERSION from <tag>, passes BS_VERSION and
+# BS_BUILD (the Git commit count of the tagged release commit) to xcodebuild
+# as overrides, and reads the remaining settings from the configuration file
+# selected by <tag> (Config.xcconfig or Config-Beta.xcconfig).
 # Artifacts are kept under .tmp/release-<major>.<minor>/ (for 4.0:
 # .tmp/release-4.0/). Notarization uses keychain profile "beardie-notary"
 # (NOTARY_PROFILE override). Sparkle signing uses EdDSA account "beardie"
@@ -25,34 +39,54 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEVCONFIG="$REPO_ROOT/.devconfig.xcconfig"
-CONFIG="$REPO_ROOT/Config.xcconfig"
 NOTARY_PROFILE="${NOTARY_PROFILE:-beardie-notary}"
 SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-beardie}"
 MODE="full"
 ARG_MODE_FLAG=""
+PUSH=1
+RELEASE_TAG=""
 
 usage() {
     cat <<'EOF'
 Build, export, verify, notarize and publish a Beardie release.
 
 Usage (from repository root):
-  ./build-release.sh                  full release: archive, export, verify,
-                                      notarize, staple, Gatekeeper, final zip,
-                                      publish/ artifacts (default)
-  ./build-release.sh --no-notarize    archive, export, verify and app zip only;
-                                      skips notarization, stapling, spctl and
-                                      publish/ (not ready for publication)
-  ./build-release.sh --notarize-only  notarize the already exported app and
-                                      create publish/ artifacts
-  ./build-release.sh --verify-only    verify the already exported app
-  ./build-release.sh --help           show this help
+  ./build-release.sh <tag>                  full release: archive, export,
+                                            verify, notarize, staple, Gatekeeper,
+                                            final zip, publish/ artifacts, feed
+                                            commit and tag (default)
+  ./build-release.sh <tag> --no-notarize    archive, export, verify and app zip
+                                            only; skips notarization, stapling,
+                                            spctl, publish/, commit and tag
+                                            (not ready for publication)
+  ./build-release.sh <tag> --notarize-only  notarize the already exported app,
+                                            create publish/ artifacts and
+                                            commit/tag the feed
+  ./build-release.sh <tag> --verify-only    verify the already exported app
+  ./build-release.sh <tag> --no-push        commit and tag locally, do not push
+                                            the release branch and tag
+  ./build-release.sh --help                 show this help
+
+<tag> formats:
+  v<major>.<minor>.<patch>                  Release configuration, stable feed
+                                            (Config.xcconfig, appcast-<major>.xml)
+  v<major>.<minor>.<patch>-beta.<n>         Beta configuration, beta feed
+                                            (Config-Beta.xcconfig, appcast-<major>-beta.xml)
+
+The tag determines the app version, Xcode configuration and distribution
+channel. The build number (BS_BUILD) is the Git commit count of the tagged
+release commit. Full and --notarize-only modes require a clean working tree,
+update the tracked feed under docs/distrib-support/, commit only that feed,
+create an annotated tag named <tag>, and push the current branch (master) and
+tag unless --no-push is used.
 
 Signing identity and team are read from .devconfig.xcconfig (BSC_SIGN and
-BSC_TEAM). Version, bundle IDs and app group are read from Config.xcconfig.
-Artifacts are kept under .tmp/release-<major>.<minor>/ (for 4.0:
-.tmp/release-4.0/). Notarization uses keychain profile "beardie-notary"
-(NOTARY_PROFILE override). Sparkle signing uses EdDSA account "beardie"
-(SPARKLE_ACCOUNT override). No secrets are stored in the repository.
+BSC_TEAM). Remaining settings (bundle IDs, app group, homepage, feed URL) are
+read from the configuration file selected by <tag>. Artifacts are kept under
+.tmp/release-<major>.<minor>/ (for 4.0: .tmp/release-4.0/). Notarization uses
+keychain profile "beardie-notary" (NOTARY_PROFILE override). Sparkle signing
+uses EdDSA account "beardie" (SPARKLE_ACCOUNT override). No secrets are stored
+in the repository.
 
 --notarize is accepted as an alias for the default full mode.
 EOF
@@ -92,9 +126,37 @@ read_xcconfig_value() {
                 v = substr(v, 2, length(v) - 2)
             }
             print v
+            found = 1
             exit
         }
+        END {
+            if (!found) {
+                exit 1
+            }
+        }
     ' "$file"
+}
+
+config_value() {
+    local key="$1"
+    local file value
+    for file in "${CONFIG_FILES[@]}"; do
+        if value="$(read_xcconfig_value "$key" "$file")"; then
+            printf '%s' "$value"
+            return 0
+        fi
+    done
+    return 1
+}
+
+require_config_value() {
+    local key="$1"
+    local value
+    if ! value="$(config_value "$key")"; then
+        fail "$key is missing in ${CONFIG_FILES[*]}"
+    fi
+    [[ -n "$value" ]] || fail "$key is empty in ${CONFIG_FILES[*]}"
+    printf '%s' "$value"
 }
 
 set_mode() {
@@ -121,44 +183,73 @@ while [[ $# -gt 0 ]]; do
         --verify-only)
             set_mode "$1" "verify-only"
             ;;
+        --no-push)
+            PUSH=0
+            ;;
         -h|--help)
             usage
             exit 0
             ;;
-        *)
+        -*)
             fail "unknown option: $1 (use --help)"
+            ;;
+        *)
+            if [[ -n "$RELEASE_TAG" ]]; then
+                fail "unexpected extra argument: $1 (use --help)"
+            fi
+            RELEASE_TAG="$1"
             ;;
     esac
     shift
 done
 
+if [[ -z "$RELEASE_TAG" ]]; then
+    fail "missing release tag (use --help)"
+fi
+
+if [[ "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)-beta\.([1-9][0-9]*)$ ]]; then
+    BS_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+    BETA_NUMBER="${BASH_REMATCH[4]}"
+    DISTRIBUTION="beta"
+    XCODE_CONFIGURATION="Beta"
+    CONFIG_FILES=("$REPO_ROOT/Config-Beta.xcconfig" "$REPO_ROOT/Config.xcconfig")
+elif [[ "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    BS_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+    BETA_NUMBER=""
+    DISTRIBUTION="release"
+    XCODE_CONFIGURATION="Release"
+    CONFIG_FILES=("$REPO_ROOT/Config.xcconfig")
+else
+    fail "invalid release tag \"$RELEASE_TAG\": expected v<major>.<minor>.<patch> or v<major>.<minor>.<patch>-beta.<n>"
+fi
+
 if [[ ! -f "$DEVCONFIG" ]]; then
     fail "missing $DEVCONFIG; copy .devconfig.xcconfig.template to .devconfig.xcconfig and set BSC_SIGN and BSC_TEAM"
 fi
-if [[ ! -f "$CONFIG" ]]; then
-    fail "missing $CONFIG"
-fi
+for config_file in "${CONFIG_FILES[@]}"; do
+    [[ -f "$config_file" ]] || fail "missing $config_file"
+done
 
-BSC_SIGN="$(read_xcconfig_value BSC_SIGN "$DEVCONFIG")"
-BSC_TEAM="$(read_xcconfig_value BSC_TEAM "$DEVCONFIG")"
+BSC_SIGN="$(read_xcconfig_value BSC_SIGN "$DEVCONFIG" || true)"
+BSC_TEAM="$(read_xcconfig_value BSC_TEAM "$DEVCONFIG" || true)"
 [[ -n "$BSC_SIGN" ]] || fail "BSC_SIGN is missing in $DEVCONFIG"
 [[ -n "$BSC_TEAM" ]] || fail "BSC_TEAM is missing in $DEVCONFIG"
 if [[ "$BSC_SIGN" == "Sign Identifier" || "$BSC_TEAM" == "Apple Development Team" ]]; then
     fail "replace placeholder BSC_SIGN/BSC_TEAM values in $DEVCONFIG"
 fi
 
-BS_VERSION="$(read_xcconfig_value BS_VERSION "$CONFIG")"
-BS_BUILD="$(read_xcconfig_value BS_BUILD "$CONFIG")"
-BS_ORG_ID="$(read_xcconfig_value BS_ORG_ID "$CONFIG")"
-BS_RESTARTER_NAME="$(read_xcconfig_value BS_RESTARTER_NAME "$CONFIG")"
-BS_NM_NAME="$(read_xcconfig_value BS_NATIVE_MESSAGING_CONNECTOR_NAME "$CONFIG")"
-BS_NM_BUNDLE_ID="$(read_xcconfig_value BS_B_NATIVE_MESSAGING_CONNECTOR_BUNDLE_ID "$CONFIG")"
-BS_HOMEPAGE_RAW="$(read_xcconfig_value BS_HOMEPAGE "$CONFIG")"
-BS_UPDATE_APPCAST_RAW="$(read_xcconfig_value BS_UPDATE_APPCAST "$CONFIG")"
+BS_ORG_ID="$(require_config_value BS_ORG_ID)"
+BS_RESTARTER_NAME="$(require_config_value BS_RESTARTER_NAME)"
+BS_NM_NAME="$(require_config_value BS_NATIVE_MESSAGING_CONNECTOR_NAME)"
+BS_NM_BUNDLE_ID="$(require_config_value BS_B_NATIVE_MESSAGING_CONNECTOR_BUNDLE_ID)"
+BS_HOMEPAGE_RAW="$(require_config_value BS_HOMEPAGE)"
+BS_UPDATE_APPCAST_RAW="$(require_config_value BS_UPDATE_APPCAST)"
+BS_CHANNEL_RAW="$(config_value BS_CHANNEL || true)"
 BS_HOMEPAGE="$(printf '%s' "$BS_HOMEPAGE_RAW" | sed 's|\$(XC_SPL)|/|g')"
 BS_UPDATE_APPCAST="$(printf '%s' "$BS_UPDATE_APPCAST_RAW" | sed 's|\$(XC_SPL)|/|g')"
-[[ -n "$BS_VERSION" && -n "$BS_BUILD" && -n "$BS_ORG_ID" ]] || fail "BS_VERSION, BS_BUILD or BS_ORG_ID is missing in $CONFIG"
-[[ -n "$BS_HOMEPAGE" && -n "$BS_UPDATE_APPCAST" ]] || fail "BS_HOMEPAGE or BS_UPDATE_APPCAST is missing in $CONFIG"
+[[ -n "$BS_HOMEPAGE" && -n "$BS_UPDATE_APPCAST" ]] || fail "BS_HOMEPAGE or BS_UPDATE_APPCAST is empty in ${CONFIG_FILES[*]}"
+BS_CHANNEL_DISPLAY="$(printf '%s' "$BS_CHANNEL_RAW" | sed 's/\$()//g')"
+APP_VERSION_EXPECTED="${BS_VERSION}${BS_CHANNEL_DISPLAY}"
 
 APP_BUNDLE_ID="${BS_ORG_ID}.beardie"
 CONTROLLER_BUNDLE_ID="${APP_BUNDLE_ID}.controllers"
@@ -167,6 +258,28 @@ RESTARTER_BUNDLE_ID="${APP_BUNDLE_ID}.restarter"
 SAFARI_BUNDLE_ID="${APP_BUNDLE_ID}.nowplaying.safari"
 UITESTS_BUNDLE_ID="${APP_BUNDLE_ID}.uitests"
 APP_GROUP="${BSC_TEAM}.${APP_BUNDLE_ID}"
+
+if [[ "$MODE" == "full" || "$MODE" == "build" || "$MODE" == "notarize-only" ]]; then
+    if git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+        fail "tag $RELEASE_TAG already exists"
+    fi
+    if [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
+        fail "working tree is not clean; commit or stash changes before building a release"
+    fi
+fi
+
+CURRENT_BRANCH="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)"
+if [[ "$MODE" == "full" || "$MODE" == "notarize-only" ]]; then
+    if [[ "$PUSH" -eq 1 && "$CURRENT_BRANCH" != "master" ]]; then
+        fail "release commit, tag and push must run on master (current branch: $CURRENT_BRANCH); switch to master or use --no-push"
+    fi
+fi
+
+if git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+    BS_BUILD="$(git -C "$REPO_ROOT" rev-list --count "$RELEASE_TAG")"
+else
+    BS_BUILD=$(( $(git -C "$REPO_ROOT" rev-list --count HEAD) + 1 ))
+fi
 
 # Resolve the signing identity to a full common name when the config only
 # names the certificate type (for example "Developer ID Application").
@@ -192,7 +305,7 @@ DERIVED_DATA="$RELEASE_DIR/DerivedData"
 LOG_DIR="$RELEASE_DIR/logs"
 VERIFY_LOG="$LOG_DIR/verify.log"
 CHROME_ZIP_ARCHIVE="$ARCHIVE_PATH/Products/web-extensions/Beardie-NowPlaying.chrome.zip"
-CHROME_ZIP_BUILD="$REPO_ROOT/build/Release/web-extensions/Beardie-NowPlaying.chrome.zip"
+CHROME_ZIP_BUILD="$REPO_ROOT/build/${XCODE_CONFIGURATION}/web-extensions/Beardie-NowPlaying.chrome.zip"
 CWS_BASELINE_ZIP="${CWS_BASELINE_ZIP:-$REPO_ROOT/.worktrees/release-prep/build/Release/web-extensions/Beardie-NowPlaying.chrome.zip}"
 APP_ZIP="$RELEASE_DIR/Beardie.app.zip"
 SPARKLE_FRAMEWORK="$APP_PATH/Contents/Frameworks/Sparkle.framework"
@@ -204,13 +317,20 @@ PUBLISH_APP_ZIP="$PUBLISH_DIR/Beardie.app.zip"
 PUBLISH_CHROME_ZIP="$PUBLISH_DIR/Beardie-NowPlaying.chrome.zip"
 RELEASE_NOTES_SRC="$REPO_ROOT/docs/distrib-support/release-notes-${RELEASE_MAJOR_MINOR}.md"
 RELEASE_NOTES_NAME="release-notes-${RELEASE_MAJOR_MINOR}.md"
-APPCAST_NAME="appcast-${BS_VERSION%%.*}.xml"
+APPCAST_NAME="${BS_UPDATE_APPCAST##*/}"
+[[ "$APPCAST_NAME" == appcast-*.xml ]] || fail "unexpected appcast URL in ${CONFIG_FILES[*]}: $BS_UPDATE_APPCAST"
+TRACKED_APPCAST="$REPO_ROOT/docs/distrib-support/$APPCAST_NAME"
+[[ -f "$TRACKED_APPCAST" ]] || fail "tracked appcast template is missing: $TRACKED_APPCAST"
 PUBLISH_APPCAST="$PUBLISH_DIR/$APPCAST_NAME"
 PUBLISH_SUMS="$PUBLISH_DIR/SHA256SUMS.txt"
-RELEASE_TAG="v${BS_VERSION}.${BS_BUILD}.Release"
 RELEASE_ASSET_NAME="Beardie.app.zip"
 RELEASE_ASSET_URL="${BS_HOMEPAGE}/releases/download/${RELEASE_TAG}/${RELEASE_ASSET_NAME}"
-RELEASE_NOTES_URL="${BS_UPDATE_APPCAST%/*}/release-notes.html"
+if [[ "$DISTRIBUTION" == "beta" ]]; then
+    RELEASE_NOTES_PAGE="release-notes-pre.html"
+else
+    RELEASE_NOTES_PAGE="release-notes.html"
+fi
+RELEASE_NOTES_URL="${BS_UPDATE_APPCAST%/*}/${RELEASE_NOTES_PAGE}"
 
 EXPORT_OPTIONS_PLIST=""
 RESIGN_ENTITLEMENTS_TMP=""
@@ -250,14 +370,17 @@ archive_release() {
     rm -f "$APP_ZIP" "$SIGN_UPDATE_BIN" "$LOG_DIR/notarize.log"
     mkdir -p "$EXPORT_DIR"
 
-    log "==> Archiving Beardie $BS_VERSION ($BS_BUILD) Release..."
+    log "==> Archiving Beardie ${APP_VERSION_EXPECTED} ($BS_BUILD) ${XCODE_CONFIGURATION}..."
     if ! xcodebuild \
         -project "$REPO_ROOT/Beardie.xcodeproj" \
         -scheme Beardie \
-        -configuration Release \
+        -configuration "$XCODE_CONFIGURATION" \
         -archivePath "$ARCHIVE_PATH" \
         -derivedDataPath "$DERIVED_DATA" \
-        archive > "$LOG_DIR/archive.log" 2>&1; then
+        archive \
+        BS_VERSION="$BS_VERSION" \
+        BS_BUILD="$BS_BUILD" \
+        > "$LOG_DIR/archive.log" 2>&1; then
         echo "error: xcodebuild archive failed; last lines of $LOG_DIR/archive.log:" >&2
         tail -n 80 "$LOG_DIR/archive.log" >&2
         exit 1
@@ -265,7 +388,7 @@ archive_release() {
     [[ -d "$ARCHIVE_PATH" ]] || fail "archive was not created at $ARCHIVE_PATH"
 
     if [[ ! -f "$CHROME_ZIP_ARCHIVE" ]]; then
-        fail "archive post-action (Scripts/post-archive.sh) did not copy the Release Chrome extension zip to $CHROME_ZIP_ARCHIVE"
+        fail "archive post-action (Scripts/post-archive.sh) did not copy the ${XCODE_CONFIGURATION} Chrome extension zip to $CHROME_ZIP_ARCHIVE"
     fi
     if unzip -Z1 "$CHROME_ZIP_ARCHIVE" | grep -qE '(^|/)\._'; then
         fail "Chrome extension zip contains AppleDouble metadata entries: $CHROME_ZIP_ARCHIVE"
@@ -335,7 +458,7 @@ capture_sparkle_sign_update() {
             log "Sparkle sign_update tool already preserved: $SIGN_UPDATE_BIN"
             return 0
         fi
-        fail "could not find Sparkle sign_update in the build DerivedData or Xcode DerivedData artifacts; build the Release archive once or restore Sparkle 2.2.2 artifacts"
+        fail "could not find Sparkle sign_update in the build DerivedData or Xcode DerivedData artifacts; build a release archive once or restore Sparkle 2.2.2 artifacts"
     fi
     cp -f "$found" "$SIGN_UPDATE_BIN" || fail "failed to copy Sparkle sign_update from $found"
     chmod +x "$SIGN_UPDATE_BIN"
@@ -544,7 +667,7 @@ verify_release_app() {
     local app_version app_build
     app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
     app_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")"
-    [[ "$app_version" == "$BS_VERSION" ]] || fail "app CFBundleShortVersionString is $app_version, expected $BS_VERSION"
+    [[ "$app_version" == "$APP_VERSION_EXPECTED" ]] || fail "app CFBundleShortVersionString is $app_version, expected $APP_VERSION_EXPECTED"
     [[ "$app_build" == "$BS_BUILD" ]] || fail "app CFBundleVersion is $app_build, expected $BS_BUILD"
 
     log "  Running codesign --verify --deep --strict..."
@@ -599,7 +722,7 @@ resign_sparkle_and_app() {
     fi
     grep -q '<dict>' "$RESIGN_ENTITLEMENTS_TMP" || fail "exported app entitlements could not be read before re-signing"
     if grep -q 'com.apple.security.get-task-allow' "$RESIGN_ENTITLEMENTS_TMP"; then
-        fail "exported Release app still contains com.apple.security.get-task-allow"
+        fail "exported ${XCODE_CONFIGURATION} app still contains com.apple.security.get-task-allow"
     fi
 
     local opts=(--force --sign "$SIGNING_IDENTITY" --options runtime --timestamp)
@@ -682,14 +805,22 @@ verify_chrome_against_baseline() {
     fi
     if ! unzip -q "$archive_zip" -d "$check_dir/release"; then
         rm -rf "$check_dir"
-        fail "could not extract Release Chrome zip: $archive_zip"
+        fail "could not extract archive Chrome zip: $archive_zip"
     fi
+    if [[ ! -f "$check_dir/baseline/manifest.json" || ! -f "$check_dir/release/manifest.json" ]]; then
+        rm -rf "$check_dir"
+        fail "Chrome zip is missing manifest.json while comparing with CWS baseline"
+    fi
+    # The manifest "version" is derived from the release build number, which
+    # changes with every release commit; ignore only that field in the diff.
+    sed -i '' '/^[[:space:]]*"version"[[:space:]]*:/d' \
+        "$check_dir/baseline/manifest.json" "$check_dir/release/manifest.json"
     if ! diff -ru "$check_dir/baseline" "$check_dir/release" >/dev/null; then
         rm -rf "$check_dir"
-        fail "Release Chrome zip content differs from CWS baseline $CWS_BASELINE_ZIP"
+        fail "${XCODE_CONFIGURATION} Chrome zip content differs from CWS baseline $CWS_BASELINE_ZIP"
     fi
     rm -rf "$check_dir"
-    log "  Chrome extension zip content matches CWS baseline file-by-file ($CWS_BASELINE_ZIP)"
+    log "  Chrome extension zip content matches CWS baseline file-by-file except manifest version ($CWS_BASELINE_ZIP)"
 }
 
 publish_release() {
@@ -743,7 +874,7 @@ publish_release() {
     cat > "$PUBLISH_APPCAST" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Beardie ${BS_VERSION%%.*}.x Sparkle feed (ready-to-deploy publish artifact).
+    Beardie ${BS_VERSION%%.*}.x ${DISTRIBUTION} Sparkle feed (ready-to-deploy publish artifact).
     Generated by build-release.sh for tag ${RELEASE_TAG}.
 -->
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -752,12 +883,12 @@ publish_release() {
         <description>Most recent changes with links to updates.</description>
         <language>en</language>
         <item>
-            <title>Beardie ${BS_VERSION}</title>
+            <title>Beardie ${APP_VERSION_EXPECTED}</title>
             <link>${BS_HOMEPAGE}</link>
             <sparkle:releaseNotesLink>${RELEASE_NOTES_URL}</sparkle:releaseNotesLink>
             <pubDate>${pub_date}</pubDate>
             <sparkle:version>${BS_BUILD}</sparkle:version>
-            <sparkle:shortVersionString>${BS_VERSION}</sparkle:shortVersionString>
+            <sparkle:shortVersionString>${APP_VERSION_EXPECTED}</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>${min_os}</sparkle:minimumSystemVersion>
             <enclosure url="${RELEASE_ASSET_URL}" length="${zip_size}" type="application/octet-stream" sparkle:edSignature="${ed_signature}" />
         </item>
@@ -779,8 +910,48 @@ EOF
     local publish_count
     publish_count="$(find "$PUBLISH_DIR" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')"
     [[ "$publish_count" -eq 5 ]] || fail "unexpected number of files in $PUBLISH_DIR: $publish_count (expected 5)"
+
+    cp -f "$PUBLISH_APPCAST" "$TRACKED_APPCAST" || fail "failed to update tracked appcast: $TRACKED_APPCAST"
+    xmllint --noout "$TRACKED_APPCAST" || fail "tracked appcast is not valid XML: $TRACKED_APPCAST"
+    log "  Tracked appcast updated: $TRACKED_APPCAST"
+
     log "Publish artifacts ready: $PUBLISH_DIR"
     ls -lh "$PUBLISH_DIR"
+}
+
+finalize_release_git() {
+    [[ -f "$TRACKED_APPCAST" ]] || fail "tracked appcast is missing: $TRACKED_APPCAST"
+    local expected_rel="docs/distrib-support/$APPCAST_NAME"
+    local changed line rel
+    changed="$(git -C "$REPO_ROOT" status --porcelain)" || fail "git status failed in $REPO_ROOT"
+    [[ -n "$changed" ]] || fail "no tracked appcast changes to commit for $RELEASE_TAG"
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        rel="${line:3}"
+        if [[ "$rel" != "$expected_rel" ]]; then
+            fail "unexpected working tree change before release commit: $rel (only $expected_rel should change)"
+        fi
+    done <<< "$changed"
+
+    log "==> Committing updated feed and creating tag $RELEASE_TAG..."
+    git -C "$REPO_ROOT" add -- "$TRACKED_APPCAST" || fail "git add failed for $TRACKED_APPCAST"
+    git -C "$REPO_ROOT" commit -m "Release ${RELEASE_TAG}" -- "$TRACKED_APPCAST" >/dev/null || fail "git commit failed for $RELEASE_TAG"
+    local head_build
+    head_build="$(git -C "$REPO_ROOT" rev-list --count HEAD)"
+    [[ "$head_build" == "$BS_BUILD" ]] || fail "release commit count $head_build does not match expected build number $BS_BUILD"
+    git -C "$REPO_ROOT" tag -a "$RELEASE_TAG" -m "Beardie ${RELEASE_TAG}" || fail "git tag failed for $RELEASE_TAG"
+    log "  Commit: $(git -C "$REPO_ROOT" rev-parse --short HEAD)"
+    log "  Tag:    $RELEASE_TAG"
+
+    if [[ "$PUSH" -eq 1 ]]; then
+        log "==> Pushing branch ${CURRENT_BRANCH} and tag ${RELEASE_TAG} to origin..."
+        if ! git -C "$REPO_ROOT" push --atomic origin "HEAD:refs/heads/${CURRENT_BRANCH}" "refs/tags/${RELEASE_TAG}"; then
+            fail "failed to push branch and tag; push manually: git push origin ${CURRENT_BRANCH} refs/tags/${RELEASE_TAG}"
+        fi
+        log "  Pushed branch and tag."
+    else
+        log "  Push skipped (--no-push). Next step: git push origin ${CURRENT_BRANCH} refs/tags/${RELEASE_TAG}"
+    fi
 }
 
 cleanup_derived_data() {
@@ -792,6 +963,8 @@ cleanup_derived_data() {
 
 report_artifacts() {
     log ""
+    log "Release: $RELEASE_TAG ($XCODE_CONFIGURATION, build $BS_BUILD, channel $DISTRIBUTION)"
+    log "  feed:      $TRACKED_APPCAST"
     log "Artifacts:"
     log "  xcarchive: $ARCHIVE_PATH"
     log "  app:       $APP_PATH"
@@ -826,6 +999,7 @@ case "$MODE" in
         verify_release_app
         notarize_release
         publish_release
+        finalize_release_git
         report_artifacts
         ;;
     build)
@@ -847,6 +1021,7 @@ case "$MODE" in
         verify_release_app
         notarize_release
         publish_release
+        finalize_release_git
         report_artifacts
         ;;
     verify-only)

@@ -19,8 +19,11 @@ XC_SPL = /
 
 BS_NAME = Beardie
 BS_COPYRIGHT = Copyright © 2026 Beardie. All rights reserved.
-BS_VERSION = 4.0.0
-BS_BUILD = 86
+// Version and build number are placeholders for local Xcode builds; they are
+// derived by build-release.sh from the release tag and the Git commit count
+// and passed as xcodebuild overrides for releases.
+BS_VERSION = 0.0.0
+BS_BUILD = 1
 BS_CHANNEL =
 BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/appcast-4.xml
 BS_HOMEPAGE = https:$(XC_SPL)/github.com/vityevato/beardie
