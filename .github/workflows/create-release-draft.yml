@@ -18,3 +18,4 @@ jobs:
         exclude: '^skipci:|^Merge pull request'
         commit-template: '- {title} ([{hash}]({url}))'
         draft: true
+        prerelease: ${{ contains(github.ref_name, '-beta.') }}
