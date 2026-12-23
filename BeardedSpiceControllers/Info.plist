@@ -22,8 +22,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(BS_BUILD)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright © 2016 BeardedSpice. All rights reserved.</string>
+	<string>$(BS_COPYRIGHT)</string>
 	<key>XPCService</key>
 	<dict>
 		<key>JoinExistingSession</key>

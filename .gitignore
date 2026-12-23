@@ -1,6 +1,9 @@
 #project
 .devconfig.xcconfig
 
+# Local plans (not committed)
+.plans/
+
 # OS X
 .DS_Store
 
@@ -22,10 +25,8 @@ DerivedData
 *.hmap
 *.ipa
 
-# CocoaPods / Ruby env
+# Legacy CocoaPods checkout (old branches only)
 Pods
-.ruby-version
-.ruby-gemset
 
 # DMGs
 *.dmg

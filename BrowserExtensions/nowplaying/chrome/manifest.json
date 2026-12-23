@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Beardie Now Playing",
+  "short_name": "Beardie",
+  "description": "Companion extension for Beardie Now Playing sources.",
+  "version": "${BS_BUILD}",
+  "version_name": "${BS_VERSION}",
+  "homepage_url": "${BS_HOMEPAGE}",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkF9WgCh8BCluqFT9gGYyMitdHy73Ff2fvidj42qLsyLfAWO9ghUGcnmVzaWN+8UdOspnI8VVJUrs8TFzuioliFFzk0413MwA23ThVgJAZ1pMOCVPq8qdtb6o+Eh+Ed6sqF8BFM2hOv2Z9MFwq+xs76OxIL8ENuJnhpNqmvPLipeA+x2opx7QfvnppHP+Bbjk8WmSqqZxOK0TkiI3RIF7eFImPPAB8ab52U+rPAKWlVLNTMthfzOIex/MaleRrQEe/jA9RQ4YCcuqvjiRGuzFhARcR+92pye2VwgdVhhDGO6KqtyCHAvH/0ewCGzt0oVM5rwNcx6TKAwTYYxq1heuhQIDAQAB",
+  "icons": {
+    "16": "icons/Icon-16.png",
+    "32": "icons/Icon-32.png",
+    "48": "icons/Icon-48.png",
+    "64": "icons/Icon-64.png",
+    "128": "icons/Icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN",
+      "js": ["shared/mediasession-main.js"]
+    },
+    {
+      "matches": ["<all_urls>"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "js": ["shared/utils.js", "shared/content.js"]
+    }
+  ],
+  "permissions": ["tabs", "nativeMessaging", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "Beardie Now Playing"
+  }
+}

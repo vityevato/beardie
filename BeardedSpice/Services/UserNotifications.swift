@@ -7,8 +7,9 @@
 //
 
 import Cocoa
+import CocoaLumberjackSwift
+import ImageIO
 import UserNotifications
-import UniformTypeIdentifiers
 
 // MARK: UserNotifications Interface
 
@@ -132,6 +133,77 @@ extension UserNotifications.Category {
     }
 }
 
+/// Converts artwork from any ImageIO-readable format into a JPEG that
+/// `UNNotificationAttachment` accepts. Koel and some MediaRemote clients serve
+/// AVIF, which the notification attachment API rejects with UNErrorDomain 101.
+enum NotificationArtworkFile {
+
+    enum ConversionError: LocalizedError {
+        case invalidImage
+        case encodingFailed
+        case writeFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidImage:
+                return "The artwork data is not a decodable image"
+            case .encodingFailed:
+                return "The artwork image could not be encoded as JPEG"
+            case .writeFailed(let message):
+                return "The notification artwork could not be written: \(message)"
+            }
+        }
+    }
+
+    /// Decodes any supported image and writes a notification-safe JPEG.
+    /// Returns the local file URL. The caller can inspect the extension; it is
+    /// always `jpg`.
+    static func prepareAttachmentImage(
+        data: Data,
+        sourceExtension: String?,
+        destinationDirectory: URL,
+        fileName: String = "notification_cover"
+    ) throws -> URL {
+        guard
+            let source = CGImageSourceCreateWithData(data as CFData, nil),
+            CGImageSourceGetCount(source) > 0,
+            let image = CGImageSourceCreateImageAtIndex(
+                source,
+                0,
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            )
+        else {
+            throw ConversionError.invalidImage
+        }
+
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        guard let jpeg = bitmap.representation(
+            using: .jpeg,
+            properties: [.compressionFactor: 0.9]
+        ) else {
+            throw ConversionError.encodingFailed
+        }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: destinationDirectory,
+                withIntermediateDirectories: true
+            )
+            let outputURL = destinationDirectory
+                .appendingPathComponent(fileName)
+                .appendingPathExtension("jpg")
+            try jpeg.write(to: outputURL, options: .atomic)
+            DDLogDebug(
+                "Notification artwork: source=\(sourceExtension ?? "unknown") "
+                    + "bytes=\(data.count) output=jpeg bytes=\(jpeg.count)"
+            )
+            return outputURL
+        } catch {
+            throw ConversionError.writeFailed(error.localizedDescription)
+        }
+    }
+}
+
 extension UserNotifications {
     
     private actor Notifier {
@@ -187,17 +259,28 @@ extension UserNotifications {
                     if let imageUrl = imageUrl.flatMap( { return (($0.scheme?.count ?? 0 > 0 ? $0 : URL(string: "http:\($0.absoluteString)"))) }) {
                         if self.imageCache?.url != imageUrl {
                             if imageUrl.isFileURL {
-                                self.imageCache = (imageUrl, imageUrl)
+                                do {
+                                    let data = try Data(contentsOf: imageUrl)
+                                    let normalized = try NotificationArtworkFile.prepareAttachmentImage(
+                                        data: data,
+                                        sourceExtension: imageUrl.pathExtension,
+                                        destinationDirectory: self.tempFolder,
+                                        fileName: Self.imageCacheName
+                                    )
+                                    self.imageCache = (imageUrl, normalized)
+                                } catch {
+                                    error.log()
+                                    self.imageCache = nil
+                                }
                             }
                             else {
                                 // download image
+                                var result: ImageCache?
                                 let group = DispatchGroup()
                                 group.enter()
                                 let task = URLSession.shared.downloadTask(with: imageUrl) {
                                     (fileUrl, response, error) in
-                                    var result: ImageCache?
                                     defer {
-                                        self.imageCache = result
                                         group.leave()
                                     }
                                     if let error = error {
@@ -208,32 +291,36 @@ extension UserNotifications {
                                           let response = response else {
                                               return
                                           }
-                                    
+
                                     do {
-                                        var ext = fileUrl.pathExtension
-                                        if let mimeType = response.mimeType,
-                                           let uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassMIMEType, mimeType as CFString, nil)?.takeRetainedValue(),
-                                           let tags = UTTypeCopyPreferredTagWithClass(uti, kUTTagClassFilenameExtension)?.takeRetainedValue() {
-                                            ext = tags as String
-                                        }
-                                        let savedURL = self.tempFolder.appendingPathComponent("\(Self.imageCacheName).\(ext)")
-                                        _ = try? FileManager.default.removeItem(at: savedURL)
-                                        try FileManager.default.moveItem(at: fileUrl, to: savedURL)
-                                        result = (imageUrl, savedURL)
+                                        let data = try Data(contentsOf: fileUrl)
+                                        let sourceExtension = fileUrl.pathExtension.isEmpty
+                                            ? response.mimeType
+                                            : fileUrl.pathExtension
+                                        let normalized = try NotificationArtworkFile.prepareAttachmentImage(
+                                            data: data,
+                                            sourceExtension: sourceExtension,
+                                            destinationDirectory: self.tempFolder,
+                                            fileName: Self.imageCacheName
+                                        )
+                                        result = (imageUrl, normalized)
                                     } catch {
                                         error.log()
                                     }
                                 }
                                 task.resume()
-                                if group.wait(timeout: .now() + 3.0) == .timedOut {
+                                if group.wait(timeout: .now() + 8.0) == .timedOut {
                                     task.cancel()
                                     self.imageCache = nil
+                                }
+                                else {
+                                    self.imageCache = result
                                 }
                             }
                         }
                         if let imageCache = self.imageCache {
                             do {
-                                let attachmentUrl = self.tempFolder.appendingPathComponent("\(Self.notificationImageName).\(imageCache.cacheUrl.pathExtension)")
+                                let attachmentUrl = self.tempFolder.appendingPathComponent("\(Self.notificationImageName).jpg")
                                 _ = try? FileManager.default.removeItem(at: attachmentUrl)
                                 try FileManager.default.copyItem(at: imageCache.cacheUrl, to: attachmentUrl)
                                 content.attachments = [

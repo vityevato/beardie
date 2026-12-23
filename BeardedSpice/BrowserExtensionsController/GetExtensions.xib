@@ -78,7 +78,7 @@
                         <rect key="frame" x="184" y="127" width="308" height="84"/>
                         <textFieldCell key="cell" controlSize="small" alignment="left" id="4et-NY-iVu">
                             <font key="font" metaFont="menu" size="11"/>
-                            <string key="title">The Chrome extension should install automatically after Goggle Chrome restarting. But if this did not happen or you removed it from the browser, then try to install the extension manually. The button below opens the extension page in the Google Web Store, in your default browser.</string>
+                            <string key="title">The Beardie Now Playing extension is distributed as a separate Chrome package with Beardie. Install it in Chrome, or open its Chrome Web Store page with the button below.</string>
                             <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                         </textFieldCell>
@@ -87,7 +87,7 @@
                         <rect key="frame" x="184" y="339" width="308" height="56"/>
                         <textFieldCell key="cell" controlSize="small" id="Zjr-W3-gYt">
                             <font key="font" metaFont="menu" size="11"/>
-                            <string key="title">The Safari extension is delivered and installed in place with the app. But you must manually enable the extension in your browser settings. The button below opens those settings.</string>
+                            <string key="title">The Beardie Now Playing Safari extension is delivered and installed with the app. Enable it in Safari settings; the button below opens those settings.</string>
                             <color key="textColor" name="secondaryLabelColor" catalog="System" colorSpace="catalog"/>
                             <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                         </textFieldCell>

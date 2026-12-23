@@ -1,5 +1,5 @@
 //
-//  BSStrategyVersionManager.m
+//  BSTrackTests.m
 //  BeardedSpice
 //
 //  Created by Alex Evers on 12/01/15.

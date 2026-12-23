@@ -7,9 +7,6 @@
 //
 
 #import "TabAdapter.h"
-#import "BSNativeAppTabAdapter.h"
-#import "BSWebTabAdapter.h"
-#import "MediaStrategyRegistry.h"
 #import "BSVolumeControlProtocol.h"
 
 /// Delay displaying notification after pressing next/previous track.
@@ -32,7 +29,6 @@ static inline BOOL alwaysShowNotification() {
 
 @property (nonatomic, strong) NSDate *lastActive;
 @property (nonatomic, strong) TabAdapter *activeTab;
-@property (nonatomic, weak) MediaStrategyRegistry *registry;
 
 - (BOOL)updateActiveTab:(TabAdapter *)tab;
 /// Performs action on active tab when user become inactive
@@ -59,7 +55,6 @@ static inline BOOL alwaysShowNotification() {
 #pragma mark -
 
 - (BOOL)hasEqualTabAdapter:(id)tabAdapter;
-- (BOOL)isNativeAdapter;
 - (BOOL)isTabAdapter;
 - (BOOL)respondsTo:(SEL)selector;
 

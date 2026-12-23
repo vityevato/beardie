@@ -26,13 +26,7 @@
                             <menuItem isSeparatorItem="YES" id="236">
                                 <modifierMask key="keyEquivalentModifierMask" command="YES"/>
                             </menuItem>
-                            <menuItem title="Check for Compatibility Updates" tag="256" id="Pge-0C-8Gl" userLabel="Check for Compatibility Updates">
-                                <modifierMask key="keyEquivalentModifierMask"/>
-                                <connections>
-                                    <action selector="checkForCompUpdates:" target="494" id="qPO-Qb-pRl"/>
-                                </connections>
-                            </menuItem>
-                            <menuItem title="Check for App Updates..." id="h41-vN-Rb7" userLabel="Check for Compatibility Updates">
+                            <menuItem title="Check for App Updates..." id="h41-vN-Rb7" userLabel="Check for App Updates">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <connections>
                                     <action selector="checkForUpdates:" target="494" id="GbZ-qV-jKr"/>
@@ -127,13 +121,7 @@ CQ
                     </connections>
                 </menuItem>
                 <menuItem isSeparatorItem="YES" id="8LP-8F-Tgc"/>
-                <menuItem title="Check for Compatibility Updates" tag="256" id="Qfc-QT-jQd" userLabel="Check for Compatibility Updates">
-                    <modifierMask key="keyEquivalentModifierMask"/>
-                    <connections>
-                        <action selector="checkForCompUpdates:" target="494" id="o2p-8o-zg5"/>
-                    </connections>
-                </menuItem>
-                <menuItem title="Check for App Updates..." id="4xX-Zm-m17" userLabel="Check for Compatibility Updates">
+                <menuItem title="Check for App Updates..." id="4xX-Zm-m17" userLabel="Check for App Updates">
                     <modifierMask key="keyEquivalentModifierMask"/>
                     <connections>
                         <action selector="checkForUpdates:" target="494" id="lZE-H0-foi"/>

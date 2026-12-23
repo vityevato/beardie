@@ -7,6 +7,7 @@
 //
 
 import Cocoa
+import CocoaLumberjackSwift
 import RxSwift
 import RxSonosLib
 
@@ -24,20 +25,72 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     static let seekDebounceTime: RxTimeInterval = 0.5 // seconds
     static let sonosMaxVolume = 100
     static let sonosVolumeStep = 2
+    /// Upper bound for synchronous Sonos status/state reads used during player
+    /// selection and pause-all. These reads still poll the network; on timeout
+    /// or error they fall back to cached/safe values so selection is never
+    /// blocked by an unreachable room.
+    static let boundedRequestTimeout: TimeInterval = 0.5
+
+    /// Network operations used by the synchronous selection reads. Production
+    /// instances use the live SonosInteractor; tests can inject closures.
+    struct Operations {
+        let singleTrack: () -> Single<Track?>
+        let singleTransportState: () -> Single<TransportState>
+        let getTransportState: () -> Observable<TransportState>
+        let setTransport: (TransportState) -> Completable
+
+        static func live(for group: Group) -> Operations {
+            Operations(
+                singleTrack: { SonosInteractor.singleTrack(group) },
+                singleTransportState: { SonosInteractor.singleTransportState(group) },
+                getTransportState: { SonosInteractor.getTransportState(group) },
+                setTransport: { state in
+                    SonosInteractor.setTransport(state: state, for: group)
+                }
+            )
+        }
+    }
+
+    private enum WaitOutcome<T> {
+        case success(T)
+        case failure(Swift.Error)
+        case timeout
+    }
 
     // MARK: Init
     
     init(_ group: Group) {
         self.group = group
+        self.groupName = group.name
+        self.groupURLString = group.master.ip.absoluteString
+        self.groupKeyString = group.slaves.reduce(group.master.uuid) { $0 + $1.uuid }
+        self.operations = Operations.live(for: group)
         
         super.init()
         
         
         DDLogDebug("Init tab for group: \(group.name)")
     }
+
+    /// Test seam for the bounded Sonos selection reads. Production code uses
+    /// `init(_ group:)`; this initializer avoids requiring a live Group/room.
+    init(
+        displayName: String,
+        url: String = "",
+        key: String = "",
+        operations: Operations
+    ) {
+        self.group = nil
+        self.groupName = displayName
+        self.groupURLString = url
+        self.groupKeyString = key
+        self.operations = operations
+        super.init()
+        DDLogDebug("Init tab for group: \(displayName)")
+    }
     
     // MARK: Public
-    @objc var displayName: String {"\(self.group.name) Sonos"}
+    @objc var displayName: String {"\(self.groupName) Sonos"}
     
     // MARK: Overrides
     
@@ -56,60 +109,61 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     }
     
     override func title() -> String! {
-        let sync = DispatchGroup()
-        var title: String?
-        sync.enter()
-        let subsrc = SonosInteractor.singleTrack(self.group)
-            .subscribe { event in
-                if case .success(let track) = event {
-                    if track?.contentType == .lineInHomeTheater {
-                        title = BSLocalizedString("sonos-adapter-track-title-tv", nil)
-                    }
-                    else {
-                        title = track?.title
-                    }
-                }
-                sync.leave()
+        switch waitForSingle(operations.singleTrack()) {
+        case .success(let track):
+            let title: String?
+            if track?.contentType == .lineInHomeTheater {
+                title = BSLocalizedString("sonos-adapter-track-title-tv", nil)
             }
-        
-        sync.wait()
-        subsrc.dispose()
-        
-        if let title = title {
-            return "\(self.displayName) | \(title)"
+            else {
+                title = track?.title
+            }
+            rememberTitle(title)
+            return formattedTitle(title)
+        case .failure(let error):
+            return fallbackTitle(
+                reason: "failed (\(error.localizedDescription))"
+            )
+        case .timeout:
+            return fallbackTitle(
+                reason: "timed out after \(Int(Self.boundedRequestTimeout * 1000)) ms"
+            )
         }
-        return "\(self.displayName)"
     }
     
     override func url() -> String! {
-        return self.group.master.ip.absoluteString
+        return self.groupURLString
     }
     override func key() -> String! {
-        return self.group.slaves.reduce(self.group.master.uuid) { $0 + $1.uuid }
+        return self.groupKeyString
     }
     
     override func autoSelectable() -> Bool {
-        let sync = DispatchGroup()
-        var result = true
-        sync.enter()
-        let subsrc = SonosInteractor.singleTrack(self.group)
-            .subscribe { event in
-                if case .success(let track) = event,
-                   let track = track {
-                    switch track.contentType {
-                    case .lineInHomeTheater:
-                        result = false
-                    default:
-                        result = true
-                    }
+        switch waitForSingle(operations.singleTrack()) {
+        case .success(let track):
+            let result: Bool
+            if let track = track {
+                switch track.contentType {
+                case .lineInHomeTheater:
+                    result = false
+                default:
+                    result = true
                 }
-                sync.leave()
             }
-        
-        sync.wait()
-        subsrc.dispose()
-        
-        return result
+            else {
+                result = true
+            }
+            rememberAutoSelectable(result)
+            return result
+        case .failure(let error):
+            return fallbackAutoSelectable(
+                reason: "failed (\(error.localizedDescription))"
+            )
+        case .timeout:
+            return fallbackAutoSelectable(
+                reason: "timed out after \(Int(Self.boundedRequestTimeout * 1000)) ms"
+            )
+        }
     }
     override func activateTab() -> Bool {
         self.wasActivated = true
@@ -199,25 +253,27 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     }
     
     override func isPlaying() -> Bool {
-        var result = false
-        let sync = DispatchGroup()
-        sync.enter()
-        let subscr = SonosInteractor.singleTransportState(self.group)
-            .observeOn(self.queue)
-            .subscribe {  event in
-                switch event {
-                case .success(let val):
-                    result = val == .playing || val == .transitioning
-                default:
-                    result = false
-                }
-                sync.leave()
-            }
-
-        sync.wait()
-        subscr.dispose()
-        DDLogDebug("isPlaying result: \(result)")
-        return result
+        switch waitForSingle(operations.singleTransportState().observeOn(self.queue)) {
+        case .success(let val):
+            let result = val == .playing || val == .transitioning
+            DDLogDebug("isPlaying result: \(result)")
+            return result
+        case .failure(let error):
+            DDLogDebug(
+                "SonosTabAdapter.isPlaying failed for \(displayName): "
+                    + "\(error.localizedDescription); treating as not playing"
+            )
+            DDLogDebug("isPlaying result: false")
+            return false
+        case .timeout:
+            DDLogDebug(
+                "SonosTabAdapter.isPlaying timed out after "
+                    + "\(Int(Self.boundedRequestTimeout * 1000)) ms for \(displayName); "
+                    + "treating as not playing"
+            )
+            DDLogDebug("isPlaying result: false")
+            return false
+        }
     }
     
     override func showNotifications() -> Bool {
@@ -359,61 +415,171 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     
 
     // MARK: Private Helper
+
+    private func waitForSingle<T>(_ single: Single<T>) -> WaitOutcome<T> {
+        let sync = DispatchGroup()
+        let outcomeLock = NSLock()
+        var outcome: WaitOutcome<T>?
+        sync.enter()
+        let subscription = single.subscribe { event in
+            outcomeLock.lock()
+            switch event {
+            case .success(let value):
+                outcome = .success(value)
+            case .error(let error):
+                outcome = .failure(error)
+            }
+            outcomeLock.unlock()
+            sync.leave()
+        }
+        let waitResult = sync.wait(timeout: .now() + Self.boundedRequestTimeout)
+        subscription.dispose()
+        if waitResult == .timedOut {
+            return .timeout
+        }
+        outcomeLock.lock()
+        defer { outcomeLock.unlock() }
+        return outcome ?? .failure(Error.noResult)
+    }
+
+    private func rememberTitle(_ title: String?) {
+        cacheLock.lock()
+        lastKnownTitle = title
+        hasLastKnownTitle = true
+        cacheLock.unlock()
+    }
+
+    private func formattedTitle(_ title: String?) -> String {
+        if let title = title {
+            return "\(displayName) | \(title)"
+        }
+        return "\(displayName)"
+    }
+
+    private func fallbackTitle(reason: String) -> String {
+        cacheLock.lock()
+        let hasCache = hasLastKnownTitle
+        let title = lastKnownTitle
+        cacheLock.unlock()
+        DDLogDebug(
+            "SonosTabAdapter.title \(reason) for \(displayName); "
+                + (hasCache ? "using cached title" : "using neutral default")
+        )
+        return formattedTitle(hasCache ? title : nil)
+    }
+
+    private func rememberAutoSelectable(_ value: Bool) {
+        cacheLock.lock()
+        lastKnownAutoSelectable = value
+        cacheLock.unlock()
+    }
+
+    private func fallbackAutoSelectable(reason: String) -> Bool {
+        cacheLock.lock()
+        let cached = lastKnownAutoSelectable
+        cacheLock.unlock()
+        let result = cached ?? false
+        DDLogDebug(
+            "SonosTabAdapter.autoSelectable \(reason) for \(displayName); "
+                + (cached == nil ? "using neutral default false" : "using cached \(result)")
+        )
+        return result
+    }
     
     private enum Error: Swift.Error {
         case seek
+        case noResult
     }
-    
+
     private let queue = SerialDispatchQueueScheduler(internalSerialQueueName: "SonosTabAdapterQueue")
-    private let group: Group
+    private var group: Group!
+    private let groupName: String
+    private let groupURLString: String
+    private let groupKeyString: String
+    private let operations: Operations
+    private let cacheLock = NSLock()
+    private var lastKnownTitle: String?
+    private var hasLastKnownTitle = false
+    private var lastKnownAutoSelectable: Bool?
     private var wasActivated = false
     private var needNoti = true
     private var seekSubject: BehaviorSubject<(pos: UInt, duration: UInt)>?
     private var seekBag: DisposeBag!
     
     private func switchState(onlyPause: Bool = false) -> Bool {
-        var result = false
         let sync = DispatchGroup()
-        let bag = DisposeBag()
+        let bag = CompositeDisposable()
+        defer {
+            bag.dispose()
+        }
+        let stateLock = NSLock()
+        var timedOut = false
+        var result = false
         sync.enter()
-        SonosInteractor.getTransportState(self.group)
-            .first()
-            .catchErrorJustReturn(nil)
-            .map { (state) -> TransportState? in
-                return (state ?? .stopped) == .playing ? .paused : state?.reverseState()
-            }
-            .asObservable()
-            .asSingle()
-            .observeOn(self.queue)
-            .subscribe { [weak self] event in
-                defer {
-                    sync.leave()
+        bag.insert(
+            operations.getTransportState()
+                .first()
+                .catchErrorJustReturn(nil)
+                .map { (state) -> TransportState? in
+                    return (state ?? .stopped) == .playing ? .paused : state?.reverseState()
                 }
-                guard let self = self else {return}
-                if case .success(let state) = event {
-                    if let state = state {
-                       if state == .paused || !onlyPause {
-                        sync.enter()
-                        SonosInteractor.setTransport(state: state, for: self.group)
-                            .observeOn(self.queue)
-                            .subscribe { event in
-                                if case .completed = event { result = true }
-                                
-                                self.needNoti = result && state == .paused
+                .asObservable()
+                .asSingle()
+                .observeOn(self.queue)
+                .subscribe { [weak self] event in
+                    defer {
+                        sync.leave()
+                    }
+                    guard let self = self else {return}
+                    stateLock.lock()
+                    let isTimedOut = timedOut
+                    stateLock.unlock()
+                    guard !isTimedOut else { return }
+                    if case .success(let state) = event {
+                        if let state = state {
+                           if state == .paused || !onlyPause {
+                            sync.enter()
+                            bag.insert(
+                                self.operations.setTransport(state)
+                                    .observeOn(self.queue)
+                                    .subscribe { event in
+                                        stateLock.lock()
+                                        if case .completed = event { result = true }
+                                        let currentResult = result
+                                        stateLock.unlock()
 
-                                sync.leave()
-                            }
-                            .disposed(by: bag)
-                       }
-                       else { result = true }
+                                        self.needNoti = currentResult && state == .paused
+
+                                        sync.leave()
+                                    }
+                            )
+                           }
+                           else {
+                               stateLock.lock()
+                               result = true
+                               stateLock.unlock()
+                           }
+                        }
                     }
                 }
-            }
-            .disposed(by: bag)
+        )
         
-        sync.wait()
-
-        return result
+        let waitResult = sync.wait(timeout: .now() + Self.boundedRequestTimeout)
+        if waitResult == .timedOut {
+            stateLock.lock()
+            timedOut = true
+            stateLock.unlock()
+            bag.dispose()
+            DDLogDebug(
+                "SonosTabAdapter.switchState timed out after "
+                    + "\(Int(Self.boundedRequestTimeout * 1000)) ms for \(displayName)"
+            )
+            return false
+        }
+        stateLock.lock()
+        let finalResult = result
+        stateLock.unlock()
+        return finalResult
     }
     private func volumeAction(_ direction: BSVolumeControlResult) -> BSVolumeControlResult {
         var action: (Int) -> Int = { $0 }

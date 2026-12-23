@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Beardie 4.x beta Sparkle feed.
+
+    Generated and signed locally by build-release.sh for beta tags
+    (v<major>.<minor>.<patch>-beta.<n>). The script updates this tracked file
+    and commits it with the release; do not edit it by hand.
+
+    Beta and Debug builds use this feed via Config-Beta.xcconfig and
+    Config-Debug.xcconfig. The frozen 3.x pre feed remains in appcast-pre.xml
+    / appcast.inc.
+-->
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <channel>
+        <title>Beardie</title>
+        <description>Most recent changes with links to updates.</description>
+        <language>en</language>
+    </channel>
+</rss>

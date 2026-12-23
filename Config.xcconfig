@@ -18,20 +18,23 @@ XC_CONSTANT_JS_FILE = $(OBJROOT)/constants.js
 XC_SPL = /
 
 BS_NAME = Beardie
-BS_COPYRIGHT = Copyright © 2021 Beardie. All rights reserved.
-BS_VERSION = 3.0.24
-BS_BUILD = 84
+BS_COPYRIGHT = Copyright © 2026 Beardie. All rights reserved.
+// Version and build number are placeholders for local Xcode builds; they are
+// derived by build-release.sh from the release tag and the Git commit count
+// and passed as xcodebuild overrides for releases.
+BS_VERSION = 0.0.0
+BS_BUILD = 1
 BS_CHANNEL =
-BS_UPDATE_APPCAST = https:$(XC_SPL)/stillness-2.github.io/beardie/distrib-support/appcast.xml
-BS_HOMEPAGE = https:$(XC_SPL)/github.com/Stillness-2/beardie
-BS_UNSUPPORTED_STRATEGY_REPO_URL = https:$(XC_SPL)/github.com/beardedspice/BS-Strategies
+BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/appcast-4.xml
+BS_HOMEPAGE = https:$(XC_SPL)/github.com/vityevato/beardie
 
 
-BS_ORG_ID                                   = com.calm-apps.mac
+BS_ORG_ID                                   = land.calm.mac
 
 BS_BUNDLE_ID                                = $(BS_ORG_ID).beardie
 BS_CONTROLLER_BUNDLE_ID                     = $(BS_BUNDLE_ID).controllers
 BS_LAUNCHER_BUNDLE_ID                       = $(BS_BUNDLE_ID).launcher
+BS_UITESTS_BUNDLE_ID                        = $(BS_BUNDLE_ID).uitests
 
 BS_GROUP                                    = $(DEVELOPMENT_TEAM).$(BS_BUNDLE_ID)
 BS_B_BUID_CONFIG                            = $(CONFIGURATION)
@@ -43,19 +46,8 @@ BS_RESTARTER_BUNDLE_ID                      = $(BS_BUNDLE_ID).restarter
 BS_NATIVE_MESSAGING_CONNECTOR_NAME          = beardie-nm-connector
 BS_B_NATIVE_MESSAGING_CONNECTOR_BUNDLE_ID     = com.calm_apps.mac.beardie.nm.connector
 
-BS_SAFARI_EXTENSION_BUNDLE_ID               = $(BS_BUNDLE_ID).safari.extension
-BS_CHROME_EXTENSION_ID                      = kcbddjdbhggfejihipchloknandfnkgb
-
-BS_CHROME_EXTENSION_ID_DEV                  = hegbdmngjhblfcembcnlcpcmlhahpldl
-
-//File extension for javascript `strategy` file.
-BS_STRATEGY_EXTENSION                       = bsstrategy
-
-//Backend services
-BS_STRATEGY_JSON_URL = https:$(XC_SPL)/raw.githubusercontent.com/Stillness-2/beardie/master/BeardedSpice/MediaStrategies/manifest.json
-BS_STRATEGY_URL_FORMAT = https:$(XC_SPL)/raw.githubusercontent.com/Stillness-2/beardie/master/BeardedSpice/MediaStrategies/%@.js
-BS_UNSUPPORTED_STRATEGY_JSON_URL = https:$(XC_SPL)/raw.githubusercontent.com/beardedspice/BS-Strategies/master/manifest.json
-BS_UNSUPPORTED_STRATEGY_URL_FORMAT = https:$(XC_SPL)/raw.githubusercontent.com/beardedspice/BS-Strategies/master/%@.$(BS_STRATEGY_EXTENSION)
+BS_NOWPLAYING_SAFARI_EXTENSION_BUNDLE_ID   = $(BS_BUNDLE_ID).nowplaying.safari
+BS_CHROME_NOWPLAYING_EXTENSION_ID           = kcbddjdbhggfejihipchloknandfnkgb
 
 
 BS_DEFAULT_SAFARI_BUBDLE_ID                 = com.apple.Safari
@@ -65,10 +57,14 @@ BS_DEFAULT_CHROME_BUNDLE_ID                 = com.google.Chrome
  
 HEADER_SEARCH_PATHS = $(inherited) $(OBJROOT)
 
+// Keep Objective-C categories from static libraries (CocoaLumberjack, etc.)
+// from being stripped when linking.
+OTHER_LDFLAGS = $(inherited) -ObjC
+
 BEARDIE_LOCAL_BUILD_DIR = $(SRCROOT)/build/${CONFIGURATION}
 EXTENSION_BUILD_NAME = web-extensions
 EXTENSIONS_BUILD_DIR = $(BEARDIE_LOCAL_BUILD_DIR)/$(EXTENSION_BUILD_NAME)
 
 // Macro definition
-PREPROCESSOR_DEFINITIONS = $(inherited) JSC_OBJC_API_ENABLED=1
+PREPROCESSOR_DEFINITIONS = $(inherited)
 GCC_PREPROCESSOR_DEFINITIONS = $(PREPROCESSOR_DEFINITIONS)

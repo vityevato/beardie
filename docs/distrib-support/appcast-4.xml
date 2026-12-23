@@ -1,39 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Beardie 4.x Sparkle feed.
+    Beardie 4.x stable Sparkle feed.
 
-    This static feed serves Beardie 4.x and later. The frozen 3.x feed remains
+    Generated and signed locally by build-release.sh for release tags
+    (v<major>.<minor>.<patch>). The script updates this tracked file and
+    commits it with the release; do not edit it by hand.
+
+    This feed serves Beardie 4.x and later. The frozen 3.x feed remains
     in appcast.xml / appcast.inc and must never receive 4.x items.
-
-    No item is active yet: no 4.0 archive has been built, notarized or signed.
-    When the 4.0.0 (build 86) archive is ready, add its signed item using
-    Sparkle 2.2.2 generate_appcast with account "beardie" (the dedicated
-    Beardie EdDSA key in the login Keychain), or sign the archive with
-    sign_update using account "beardie" and fill in the item template below.
-
-    Required values per item:
-      sparkle:version                86 (CFBundleVersion)
-      sparkle:shortVersionString     4.0.0
-      sparkle:minimumSystemVersion   27.0
-      enclosure url                  published 4.x release asset URL
-      enclosure length               exact archive size in bytes
-      enclosure sparkle:edSignature  EdDSA signature over the archive
-      pubDate                        RFC 822 publication date
-    Release notes URL:
-      https://vityevato.github.io/beardie/distrib-support/release-notes.html
-
-    Item template (replace every placeholder before activating):
-
-    <item>
-        <title>Beardie 4.0.0</title>
-        <link>https://github.com/vityevato/beardie</link>
-        <sparkle:releaseNotesLink>https://vityevato.github.io/beardie/distrib-support/release-notes.html</sparkle:releaseNotesLink>
-        <pubDate>REPLACE_WITH_RELEASE_DATE</pubDate>
-        <sparkle:version>86</sparkle:version>
-        <sparkle:shortVersionString>4.0.0</sparkle:shortVersionString>
-        <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
-        <enclosure url="REPLACE_WITH_RELEASE_ASSET_URL" length="REPLACE_WITH_ARCHIVE_BYTES" type="application/octet-stream" sparkle:edSignature="REPLACE_WITH_EDDSA_SIGNATURE" />
-    </item>
 -->
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
     <channel>

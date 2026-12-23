@@ -8,7 +8,6 @@
 
 #import "BSActiveTab.h"
 #import "NSString+Utils.h"
-#import "BSMediaStrategy.h"
 #import "BSTrack.h"
 #import "runningSBApplication.h"
 #import "EHExecuteBlockDelayed.h"
@@ -23,17 +22,8 @@ dispatch_queue_t notificationQueue(void);
 
 #pragma mark - NSObject overrides
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _registry = [MediaStrategyRegistry singleton];
-    }
-    return self;
-}
-
 - (BOOL)hasEqualTabAdapter:(id)tabAdapter {
-    if ([tabAdapter isKindOfClass:TabAdapter.class] ||
-        [tabAdapter isKindOfClass:BSNativeAppTabAdapter.class])
+    if ([tabAdapter isKindOfClass:TabAdapter.class])
         return [_activeTab isEqual:tabAdapter];
 
     return NO;
@@ -42,51 +32,41 @@ dispatch_queue_t notificationQueue(void);
 #pragma mark - accessors
 
 - (NSString *)displayName {
-    if ([self isNativeAdapter]) {
-        return [_activeTab.class displayName];
-    } else if ([self isSonosAdapter]) {
+    if ([self isSonosAdapter]) {
         return [(SonosTabAdapter *)_activeTab displayName];
-    } else if ([self isWebAdapter]) {
-        BSMediaStrategy *strategy = [(BSWebTabAdapter *)_activeTab strategy];
-        return strategy.displayName;
+    } else if ([self isBridgeAdapter]) {
+        return [(BrowserBridgeTabAdapter *)_activeTab playerDisplayName];
+    } else if ([self isNowPlayingNativeAdapter]) {
+        return [(NowPlayingNativeTabAdapter *)_activeTab displayName];
     }
     return nil;
 }
 
 - (NSString *)title {
-    if ([self isNativeAdapter]) {
+    if ([self isSonosAdapter]) {
         return [_activeTab title];
-    } else if ([self isSonosAdapter]) {
+    } else if ([self isBridgeAdapter]) {
         return [_activeTab title];
-    } else if ([self isWebAdapter]){
-        NSString *result;
-        @try {
-            result = _activeTab.title;
-        } @catch (NSException *exception) {
-            DDLogError(@"Exception occured: %@", exception);
-        }
-        if ([NSString isNullOrEmpty:result]) {
-            result = BSLocalizedString(@"no-track-title", @"No tack title for tabs menu and default notification ");
-        }
-
-        return result;
+    } else if ([self isNowPlayingNativeAdapter]) {
+        return [_activeTab title];
     }
     return BSLocalizedString(@"Unknown", @"Active tab title if we do not know type of the tab.");
 }
 
-- (BOOL)isNativeAdapter {
-    return [_activeTab isKindOfClass:BSNativeAppTabAdapter.class];
-}
-
-- (BOOL)isWebAdapter {
-    return [_activeTab isKindOfClass:BSWebTabAdapter.class];
-}
 - (BOOL)isSonosAdapter {
     return [_activeTab isKindOfClass:SonosTabAdapter.class];
 }
 
+- (BOOL)isBridgeAdapter {
+    return [_activeTab isKindOfClass:BrowserBridgeTabAdapter.class];
+}
+
+- (BOOL)isNowPlayingNativeAdapter {
+    return [_activeTab isKindOfClass:NowPlayingNativeTabAdapter.class];
+}
+
 - (BOOL)isTabAdapter {
-    return [_activeTab isKindOfClass:TabAdapter.class] && ![self isNativeAdapter];
+    return [_activeTab isKindOfClass:TabAdapter.class];
 }
 
 - (BOOL)respondsTo:(SEL)selector {
@@ -296,22 +276,10 @@ dispatch_queue_t notificationQueue(void);
 
 - (void)_showNotificationUsingFallback:(BOOL)fallback {
 
-    // this for trackInfo when is not playing
-    if (fallback && ![self isPlaying]) {
-        [self showDefaultNotification];
-        return;
-    }
+    // System metadata/artwork is used even when the player is paused. The
+    // fallback default notification is only for a player with no track data.
     
-    // other cases
-    
-    BSTrack *track = nil;
-    if ([self isNativeAdapter]) {
-        if ([_activeTab respondsToSelector:@selector(trackInfo)]) {
-            track = [(BSNativeAppTabAdapter *)_activeTab trackInfo];
-        }
-    } else {
-        track = [_activeTab trackInfo];
-    }
+    BSTrack *track = [_activeTab trackInfo];
 
     BOOL noTrack = [NSString isNullOrEmpty:track.track];
     BOOL noArtist = [NSString isNullOrEmpty:track.artist];

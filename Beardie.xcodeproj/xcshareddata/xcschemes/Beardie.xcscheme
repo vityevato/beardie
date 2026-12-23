@@ -84,6 +84,24 @@
             ReferencedContainer = "container:Beardie.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <CommandLineArguments>
+         <CommandLineArgument
+            argument = "-UseBrowserBridge YES "
+            isEnabled = "YES">
+         </CommandLineArgument>
+         <CommandLineArgument
+            argument = "-UseSystemNowPlaying YES"
+            isEnabled = "YES">
+         </CommandLineArgument>
+         <CommandLineArgument
+            argument = "-DebugLogLevel YES"
+            isEnabled = "YES">
+         </CommandLineArgument>
+         <CommandLineArgument
+            argument = "-BeardieDebugCommands YES"
+            isEnabled = "YES">
+         </CommandLineArgument>
+      </CommandLineArguments>
       <EnvironmentVariables>
          <EnvironmentVariable
             key = "OS_ACTIVITY_MODE"
@@ -120,7 +138,7 @@
             ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
             <ActionContent
                title = "Run Script"
-               scriptText = "# Type a script or drag a script file from your workspace to insert its path.&#10;exec &gt; &quot;/tmp/xcode-run-script.log&quot; 2&gt;&amp;1&#10;/bin/bash &quot;${SRCROOT}/Scripts/post-archive.sh&quot;&#10;"
+               scriptText = "# Type a script or drag a script file from your workspace to insert its path.&#10;mkdir -p &quot;${SRCROOT}/.tmp&quot;&#10;exec &gt; &quot;${SRCROOT}/.tmp/xcode-run-script.log&quot; 2&gt;&amp;1&#10;/bin/bash &quot;${SRCROOT}/Scripts/post-archive.sh&quot;&#10;"
                shellToInvoke = "/bin/bash">
                <EnvironmentBuildable>
                   <BuildableReference

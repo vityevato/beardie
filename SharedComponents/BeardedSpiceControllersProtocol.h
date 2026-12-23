@@ -8,16 +8,60 @@
 
 #import <Foundation/Foundation.h>
 
-@class MASShortcut;
-
 // The protocol that this service will vend as its API. This header file will also need to be visible to the process hosting the service.
 @protocol BeardedSpiceControllersProtocol
 
-- (void)setShortcuts:(NSDictionary <NSString*, MASShortcut *> *)shortcuts;
+/// Shortcuts are serialized as `{action: {keyCode, carbonModifiers}}` so the
+/// payload contains only property-list types.
+- (void)setShortcuts:(NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *)shortcuts;
+
+/// Temporarily disables global shortcut registration while the app records a
+/// new shortcut. The XPC service registers the same Carbon hot keys as the
+/// app, so it must release them during recording.
+- (void)setShortcutsRegistrationEnabled:(BOOL)enabled;
 
 - (void)setMediaKeysSupportedApps:(NSArray <NSString *>*)bundleIds;
 
 - (void)setPhoneUnplugActionEnabled:(BOOL)enabled;
+
+/// Returns a JSON-encoded `NowPlayingSnapshot` with every MediaRemote client.
+/// The payload is nil when the adapter failed and no cached snapshot exists.
+/// `force` bypasses the service's one-second snapshot cache; command routing
+/// uses it to validate the browser's live MediaRemote client immediately
+/// before and after a targeted command.
+- (void)getNowPlayingSnapshotWithForce:(BOOL)force
+                            completion:(void (^)(NSData * _Nullable snapshotJSON))completion;
+
+/// Returns a JSON-encoded `NowPlayingHealth` payload. Always returns data.
+- (void)getNowPlayingHealthWithCompletion:(void (^)(NSData * _Nonnull healthJSON))completion;
+
+/// Returns the artwork bytes for one fingerprint decoded from the last
+/// snapshot. The snapshot only contains the fingerprint, so artwork is
+/// fetched and cached on demand for the playing/selected client. Returns nil
+/// when the fingerprint is unknown or the artwork has been evicted.
+- (void)getNowPlayingArtworkWithFingerprint:(NSString *)fingerprint
+                                 completion:(void (^)(NSData * _Nullable artworkData))completion;
+
+/// Clears a stale MediaRemote election override and invalidates the cache.
+- (void)resetNowPlayingWithCompletion:(void (^)(BOOL success))completion;
+
+/// Sends a MediaRemote command to one application through a short-lived
+/// election override transaction. Returns a JSON-encoded
+/// `NowPlayingCommandResult`, or nil when the transaction failed.
+- (void)sendNowPlayingCommand:(NSInteger)command
+                    toBundle:(NSString *)bundleIdentifier
+                        hold:(double)holdSeconds
+                  completion:(void (^)(NSData * _Nullable resultJSON))completion;
+
+/// Pauses every playing MediaRemote client except the given bundle, one
+/// transaction per client. Returns a JSON-encoded
+/// `NowPlayingPauseOthersResult`.
+- (void)pauseOtherNowPlayingClientsExceptBundle:(NSString * _Nullable)bundleIdentifier
+                                    completion:(void (^)(NSData * _Nonnull resultJSON))completion;
+
+/// Replaces the native bundle identifiers excluded in the Controllers pane.
+/// The controller service skips them in `pauseOtherNowPlayingClients...`.
+- (void)setExcludedNowPlayingBundleIdentifiers:(NSArray<NSString *> * _Nonnull)bundleIdentifiers;
 
 - (void)prepareForClosingConnectionWithCompletion:(void (^)(void))completion;
 
