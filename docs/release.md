@@ -20,10 +20,12 @@ The positional `<tag>` argument selects everything release-related:
 | Tag | Xcode configuration | Channel | Sparkle feed |
 |---|---|---|---|
 | `v<major>.<minor>.<patch>` (for example `v4.0.0`) | `Release` (`Config.xcconfig`) | stable, empty `BS_CHANNEL` | `docs/distrib-support/appcast-4.xml` |
-| `v<major>.<minor>.<patch>-beta.<n>` (for example `v4.0.0-beta.1`) | `Beta` (`Config-Beta.xcconfig`) | beta, `BS_CHANNEL = Beta` | `docs/distrib-support/appcast-4-beta.xml` |
+| `v<major>.<minor>.<patch>-beta.<n>` (for example `v4.0.0-beta.1`) | `Beta` (`Config-Beta.xcconfig`) | beta, `BS_CHANNEL = Beta` plus the tag's `<n>`; app version `4.0.0 Beta 1` | `docs/distrib-support/appcast-4-beta.xml` |
 
 The script validates the tag format, derives `BS_VERSION` from it and passes
-`BS_VERSION` and `BS_BUILD` to `xcodebuild` as command-line overrides.
+`BS_VERSION`, `BS_BUILD` and — for beta tags — `BS_CHANNEL` (the channel word
+plus the tag's `<n>`, e.g. ` Beta 1`) to `xcodebuild` as command-line
+overrides.
 `BS_BUILD` is the Git commit count of the tagged release commit: for the build
 it is `git rev-list --count HEAD` plus one (the subsequent feed commit), and
 for `--verify-only`/tag-inspection it is `git rev-list --count <tag>`. No real
@@ -41,6 +43,11 @@ and `BS_UPDATE_APPCAST` to use `appcast-4-beta.xml`; `Config-Debug.xcconfig`
 also points to the beta feed for local debug builds. `Config.xcconfig` keeps
 the stable feed URL `appcast-4.xml`. Beta release notes use the same
 `release-notes-<major>.<minor>.md` source as releases.
+
+For beta tags the script overrides `BS_CHANNEL` with the channel word plus
+the tag's beta number, so the built app, the Safari extension and the feed's
+`sparkle:shortVersionString` read e.g. `4.0.0 Beta 1`; manual Xcode Beta
+builds without the script keep the plain `Beta` channel.
 
 ## Configuration
 

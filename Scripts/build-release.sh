@@ -26,10 +26,11 @@
 #
 # Signing identity and team are read from .devconfig.xcconfig (BSC_SIGN and
 # BSC_TEAM). Version and build number are not stored in Config.xcconfig:
-# build-release.sh derives BS_VERSION from <tag>, passes BS_VERSION and
-# BS_BUILD (the Git commit count of the tagged release commit) to xcodebuild
-# as overrides, and reads the remaining settings from the configuration file
-# selected by <tag> (Config.xcconfig or Config-Beta.xcconfig).
+# build-release.sh derives BS_VERSION from <tag>, passes BS_VERSION, BS_BUILD
+# (the Git commit count of the tagged release commit) and, for beta tags,
+# BS_CHANNEL (the channel word plus the tag's beta number, e.g. " Beta 3") to
+# xcodebuild as overrides, and reads the remaining settings from the
+# configuration file selected by <tag> (Config.xcconfig or Config-Beta.xcconfig).
 # Artifacts are kept under .tmp/release-<major>.<minor>/ (for 4.0:
 # .tmp/release-4.0/). Notarization uses keychain profile "beardie-notary"
 # (NOTARY_PROFILE override). Sparkle signing uses EdDSA account "beardie"
@@ -74,11 +75,12 @@ Usage (from repository root):
                                             (Config-Beta.xcconfig, appcast-<major>-beta.xml)
 
 The tag determines the app version, Xcode configuration and distribution
-channel. The build number (BS_BUILD) is the Git commit count of the tagged
-release commit. Full and --notarize-only modes require a clean working tree,
-update the tracked feed under docs/distrib-support/, commit only that feed,
-create an annotated tag named <tag>, and push the current branch (master) and
-tag unless --no-push is used.
+channel. Beta tags append their <n> to the channel word, so the app version
+reads e.g. "4.0.0 Beta 3". The build number (BS_BUILD) is the Git commit
+count of the tagged release commit. Full and --notarize-only modes require
+a clean working tree, update the tracked feed under
+docs/distrib-support/, commit only that feed, create an annotated tag named
+<tag>, and push the current branch (master) and tag unless --no-push is used.
 
 Signing identity and team are read from .devconfig.xcconfig (BSC_SIGN and
 BSC_TEAM). Remaining settings (bundle IDs, app group, homepage, feed URL) are
@@ -249,7 +251,10 @@ BS_HOMEPAGE="$(printf '%s' "$BS_HOMEPAGE_RAW" | sed 's|\$(XC_SPL)|/|g')"
 BS_UPDATE_APPCAST="$(printf '%s' "$BS_UPDATE_APPCAST_RAW" | sed 's|\$(XC_SPL)|/|g')"
 [[ -n "$BS_HOMEPAGE" && -n "$BS_UPDATE_APPCAST" ]] || fail "BS_HOMEPAGE or BS_UPDATE_APPCAST is empty in ${CONFIG_FILES[*]}"
 BS_CHANNEL_DISPLAY="$(printf '%s' "$BS_CHANNEL_RAW" | sed 's/\$()//g')"
-APP_VERSION_EXPECTED="${BS_VERSION}${BS_CHANNEL_DISPLAY}"
+# Beta tags carry their number in the tag (v4.0.0-beta.3 -> BETA_NUMBER=3);
+# append it to the channel so the app version reads "4.0.0 Beta 3".
+BS_CHANNEL_EFFECTIVE="${BS_CHANNEL_DISPLAY}${BETA_NUMBER:+ $BETA_NUMBER}"
+APP_VERSION_EXPECTED="${BS_VERSION}${BS_CHANNEL_EFFECTIVE}"
 
 APP_BUNDLE_ID="${BS_ORG_ID}.beardie"
 CONTROLLER_BUNDLE_ID="${APP_BUNDLE_ID}.controllers"
@@ -380,6 +385,7 @@ archive_release() {
         archive \
         BS_VERSION="$BS_VERSION" \
         BS_BUILD="$BS_BUILD" \
+        BS_CHANNEL="$BS_CHANNEL_EFFECTIVE" \
         > "$LOG_DIR/archive.log" 2>&1; then
         echo "error: xcodebuild archive failed; last lines of $LOG_DIR/archive.log:" >&2
         tail -n 80 "$LOG_DIR/archive.log" >&2

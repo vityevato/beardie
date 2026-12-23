@@ -75,7 +75,9 @@ Inputs and overrides:
   native connector identifiers, Chrome extension ID, homepage, and stable
   appcast URL. `Config-Beta.xcconfig` overrides `BS_CHANNEL` and
   `BS_UPDATE_APPCAST` for the beta feed; `Config-Debug.xcconfig` points to the
-  beta feed for local debug builds.
+  beta feed for local debug builds. For beta tags the script additionally
+  overrides `BS_CHANNEL` with the channel word plus the tag's beta number
+  (e.g. ` Beta 1`, app version `4.0.0 Beta 1`).
 - `NOTARY_PROFILE` overrides the notary keychain profile name (default
   `beardie-notary`).
 - `SPARKLE_ACCOUNT` overrides the Sparkle EdDSA keychain account name
