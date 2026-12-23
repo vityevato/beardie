@@ -12,7 +12,7 @@ Dependencies are managed with Swift Package Manager. Open `Beardie.xcodeproj`, l
 
 For the source map, targets, key classes and dependency rules, start with [docs/developer-architecture.md](docs/developer-architecture.md). Detailed Now Playing and adapter documentation is in [docs/](docs/).
 
-Local builds read signing settings from `.devconfig.xcconfig`; copy `.devconfig.xcconfig.template` and set `BSC_SIGN` and `BSC_TEAM`. Run `./build-release.sh` from the repository root for the full release pipeline (archive, Developer ID export, verification, notarization, stapling and `publish/` artifacts); use `./build-release.sh --no-notarize` to skip notarization. See [docs/release.md](docs/release.md) for the release process and artifacts. Script usage is summarized in [Scripts/README.md](Scripts/README.md).
+Local builds read signing settings from `.devconfig.xcconfig`; copy `.devconfig.xcconfig.template` and set `BSC_SIGN` and `BSC_TEAM`. Run `./build-release.sh <tag>` from the repository root for the full release pipeline (archive, Developer ID export, verification, notarization, stapling, `publish/` artifacts, feed commit and tag); use a tag such as `v4.0.0` for a stable release or `v4.0.0-beta.1` for a beta, and add `--no-notarize` to skip notarization. See [docs/release.md](docs/release.md) for the release process and artifacts. Script usage is summarized in [Scripts/README.md](Scripts/README.md).
 
 # Users Guide
 

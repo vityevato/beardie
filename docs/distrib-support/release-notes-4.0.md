@@ -35,13 +35,8 @@ system, a new browser bridge, and a unified Controllers list.
 ## Requirements and compatibility
 
 - macOS 27 or later is required.
-- Beardie 4.0 uses the bundle identifier `land.calm.mac.beardie` (with
-  `.controllers`, `.launcher`, `.restarter` and `.nowplaying.safari` for the
-  embedded components).
-- Install the updated **Beardie Now Playing** Chrome extension (version 4.0.0,
-  build 86). The native messaging host name `com.calm-apps.mac.beardie` and
-  connector identifier `com.calm_apps.mac.beardie.nm.connector` are intentionally
-  unchanged to remain compatible with the existing Chrome Web Store item.
+- Install the **Beardie Now Playing** Chrome extension from the Chrome Web
+  Store: open Beardie settings and use the button that opens the extension page.
 - The Safari Now Playing extension is bundled with the app and must be enabled
   in Safari settings.
 

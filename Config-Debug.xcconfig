@@ -9,7 +9,7 @@
 #include "./Config.xcconfig"
 
 BS_CHANNEL = $() Debug
-BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/appcast-pre.xml
+BS_UPDATE_APPCAST = https:$(XC_SPL)/vityevato.github.io/beardie/distrib-support/appcast-4-beta.xml
 
 // Macro definition
 

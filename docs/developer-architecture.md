@@ -83,7 +83,7 @@ it is loaded only by the XPC-side adapter runner.
 | [`BeardieUITests/`](../BeardieUITests) | Local UI capture tests and Preferences smoke tests |
 | [`BeardieLaunchAtLogin/`](../BeardieLaunchAtLogin), [`restarter/`](../restarter), [`beardie-nm-connector/`](../beardie-nm-connector) | Login helper, relaunch helper and Chrome native messaging host |
 | [`Utils/`](../Utils) | Generic Objective-C helpers shared inside the app |
-| [`Scripts/`](../Scripts) | Build, extension, release and documentation-check scripts; see [`Scripts/README.md`](../Scripts/README.md). Root [`build-release.sh`](../build-release.sh) execs `Scripts/build-release.sh` for the full release, notarization and publish pipeline (`--no-notarize` skips notarization) |
+| [`Scripts/`](../Scripts) | Build, extension, release and documentation-check scripts; see [`Scripts/README.md`](../Scripts/README.md). Root [`build-release.sh`](../build-release.sh) execs `Scripts/build-release.sh` with a release/beta tag for the full release, notarization, feed and publish pipeline (`--no-notarize` skips notarization) |
 | [`Vendor/`](../Vendor), [`submodules/`](../submodules) | Vendored MediaRemote adapter and PocketSocket |
 | `build/`, `DerivedData/`, `CompilationCache.noindex/`, `.tmp/` | Generated or local artifacts; not source of truth |
 
