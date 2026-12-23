@@ -285,13 +285,3 @@ still works. Keep the archive, exported app, final zip, `publish/` and logs
 under `.tmp/release-4.0/` as release evidence until the release is published.
 Do not leave extra DerivedData worktrees or duplicate debug Safari appex copies
 behind.
-
-## Known deployment caveat
-
-The `gh-pages` branch still contains its own older commit adding the initial
-`docs/distrib-support/appcast-4.xml` template on top of an old `master`
-snapshot. Because `master` also added that file independently, the first
-`update-gh-pages.yml` merge after a release updates `appcast-4.xml` on
-`master` can report an add/add conflict. Resolve or align that file on
-`gh-pages` once before relying on the automatic merge; `appcast-4-beta.xml`
-is new on `master` and does not have this conflict.
