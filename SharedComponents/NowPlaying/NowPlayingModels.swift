@@ -5,6 +5,7 @@
 //  Copyright © 2026 GPL v3 http://www.gnu.org/licenses/gpl.html
 //
 
+import CryptoKit
 import Foundation
 
 /// A JSON value from the MediaRemote command info `options` dictionary.
@@ -180,9 +181,18 @@ struct NowPlayingClient: Codable, Equatable {
     /// Stable key for fetching artwork on demand.
     ///
     /// The snapshot usually carries a content fingerprint. Some clients (for
-    /// example Safari through `clients`) report only an artwork MIME type and
-    /// omit the bytes; in that case the XPC service can fetch the image through
-    /// `get --bundle-id` for this identity and cache it under the same key.
+    /// example Safari through `clients`, or any client during the transient
+    /// MIME-only window after a track change) report only an artwork MIME
+    /// type and omit the bytes; in that case the XPC service can fetch the
+    /// image through `get --bundle-id` for this identity and cache it under
+    /// the same key.
+    ///
+    /// The fallback key is scoped to the track identity: without the hash a
+    /// client that reports MIME-only snapshots would keep one key for its
+    /// whole lifetime, and the file cached for an earlier track would be
+    /// served under every later track's metadata. The hash makes the key
+    /// change with the track, so a stale file can never be served for a
+    /// different track.
     var artworkRequestIdentifier: String? {
         if let artworkFingerprint, !artworkFingerprint.isEmpty {
             return artworkFingerprint
@@ -190,7 +200,48 @@ struct NowPlayingClient: Codable, Equatable {
         guard let artworkMimeType, !artworkMimeType.isEmpty else {
             return nil
         }
-        return "request:\(sourceIdentifier)|\(artworkMimeType.lowercased())"
+        let identityHash = SHA256.hash(data: Data(trackIdentityKey.utf8))
+            .prefix(8)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return "\(Self.syntheticArtworkKeyPrefix)\(sourceIdentifier)|\(identityHash)|\(artworkMimeType.lowercased())"
+    }
+
+    /// Normalized track identity: trimmed title, artist and album joined
+    /// with a unit separator. Mirrors the vendored adapter's item-identity
+    /// notion (`isSameItemIdentity` in `Vendor/MediaRemoteAdapter/src/
+    /// adapter/stream.m`), which compares title, artist and album (the
+    /// bundle and PID are already covered by `sourceIdentifier`) when it
+    /// decides whether artwork may carry over between reads.
+    var trackIdentityKey: String {
+        [title, artist, album]
+            .map { $0?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+            .joined(separator: "\u{1F}")
+    }
+
+    /// Prefix of the track-scoped request key used by clients that report an
+    /// artwork MIME type without bytes.
+    static let syntheticArtworkKeyPrefix = "request:"
+
+    /// True for the track-scoped request key. Fingerprint keys are content
+    /// hashes and never carry the prefix.
+    static func isSyntheticArtworkKey(_ key: String) -> Bool {
+        key.hasPrefix(syntheticArtworkKeyPrefix)
+    }
+
+    /// The source identifier embedded in a synthetic request key, or nil when
+    /// the key is malformed. The source is the first `|`-separated component
+    /// after the prefix; bundle identifiers and PIDs never contain `|`.
+    static func syntheticArtworkSource(_ key: String) -> String? {
+        guard isSyntheticArtworkKey(key) else {
+            return nil
+        }
+        let body = key.dropFirst(syntheticArtworkKeyPrefix.count)
+        guard let separator = body.firstIndex(of: "|") else {
+            return nil
+        }
+        let source = body[body.startIndex..<separator]
+        return source.isEmpty ? nil : String(source)
     }
 
     /// True when any track metadata field has non-whitespace content. A
@@ -281,6 +332,100 @@ struct NowPlayingSnapshot: Codable, Equatable {
     let refreshedAt: Date
     let adapterAvailable: Bool
     let error: String?
+}
+
+/// One artwork observation for a source: the track identity the bytes were
+/// read with and the content fingerprint of those bytes.
+struct NowPlayingArtworkObservation: Equatable {
+    let trackIdentity: String
+    let fingerprint: String
+}
+
+/// Decision helpers for the track-scoped (synthetic) artwork key path in the
+/// XPC service.
+///
+/// Clients that report an artwork MIME type without bytes resolve artwork
+/// under a synthetic request key. A read taken during the MIME-only window
+/// after a track change can return a MIXED read: the new track's metadata
+/// paired with the previous track's bytes. Both `clients` and targeted
+/// `get --bundle-id` reads were observed mixing on real players, so every
+/// decision about accepting bytes goes through these checks.
+enum NowPlayingSyntheticArtworkPolicy {
+
+    /// True when `fingerprint` was observed under a different track identity
+    /// than `trackIdentity`. The bytes belong to that other track, so a read
+    /// pairing them with the current identity is mixed. The observation list
+    /// may already contain the mixed pair itself (the poll that produced it
+    /// is recorded before this check runs); comparing against the other
+    /// identities keeps the check immune to that pollution.
+    static func isMixedRead(
+        observations: [NowPlayingArtworkObservation],
+        trackIdentity: String,
+        fingerprint: String
+    ) -> Bool {
+        observations.contains {
+            $0.fingerprint == fingerprint && $0.trackIdentity != trackIdentity
+        }
+    }
+
+    /// True when a polled snapshot client may satisfy the request: it must
+    /// carry the requesting client's source and track identity, actually
+    /// report artwork bytes, and not be a mixed read.
+    static func acceptsSnapshotArtwork(
+        requesting: NowPlayingClient,
+        polled: NowPlayingClient,
+        observations: [NowPlayingArtworkObservation]
+    ) -> Bool {
+        guard polled.sourceIdentifier == requesting.sourceIdentifier,
+              let fingerprint = polled.artworkFingerprint,
+              polled.trackIdentityKey == requesting.trackIdentityKey
+        else {
+            return false
+        }
+        return !isMixedRead(
+            observations: observations,
+            trackIdentity: polled.trackIdentityKey,
+            fingerprint: fingerprint
+        )
+    }
+
+    /// True when a targeted read result may be served and cached under the
+    /// requesting client's synthetic key: the read must observe the same
+    /// source and track identity, carry artwork bytes, and not be a mixed
+    /// read against the recorded observations.
+    static func acceptsTargetedRead(
+        requesting: NowPlayingClient,
+        fetched: NowPlayingClient?,
+        observations: [NowPlayingArtworkObservation]
+    ) -> Bool {
+        guard let fetched,
+              let fingerprint = fetched.artworkFingerprint
+        else {
+            return false
+        }
+        guard fetched.sourceIdentifier == requesting.sourceIdentifier,
+              fetched.trackIdentityKey == requesting.trackIdentityKey
+        else {
+            return false
+        }
+        return !isMixedRead(
+            observations: observations,
+            trackIdentity: fetched.trackIdentityKey,
+            fingerprint: fingerprint
+        )
+    }
+}
+
+/// Result of a targeted `get --bundle-id` artwork read.
+///
+/// One-shot `clients` reads intermittently drop artworkData while keeping the
+/// track metadata; the targeted read is the reliable source for those gaps.
+/// The payload pairs the bytes with the client identity observed by the read,
+/// so the app can verify the artwork belongs to the requested track before
+/// caching or showing it.
+struct NowPlayingTargetedArtwork: Codable, Equatable {
+    let client: NowPlayingClient
+    let artworkData: Data
 }
 
 /// Diagnostic state exposed over XPC without requiring a full MediaRemote read.

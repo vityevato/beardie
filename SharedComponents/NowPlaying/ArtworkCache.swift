@@ -51,6 +51,15 @@ final class ArtworkCache {
         return storage[fingerprint]
     }
 
+    /// Drops one entry. Used to remove a stale track-scoped artwork key when
+    /// the client's track identity changes.
+    func remove(fingerprint: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeValue(forKey: fingerprint)
+        order.removeAll { $0 == fingerprint }
+    }
+
     func removeAll() {
         lock.lock()
         defer { lock.unlock() }

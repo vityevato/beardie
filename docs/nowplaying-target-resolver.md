@@ -4,7 +4,7 @@
   phantom-player visibility update: 2026-12-12; System First metadata update:
   2026-12-13; System First artwork update: 2026-12-13; System First commands
   and automatic pause-all update: 2026-12-13; Controller exclusions update:
-  2026-12-14.
+  2026-12-14; bounded artwork resolution update: 2026-12-26.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
   legacy web strategies and extension. The System First updates make browser
@@ -305,11 +305,20 @@ through `CommandRouter`.
 `NowPlayingArtworkStore`: the playing native clients' artwork is prefetched
 during `NowPlayingNativeTabs.tabs()` (working queue, cached by fingerprint), and
 a selected paused native client fetches its artwork lazily from `trackInfo()`.
-If the artwork is not ready or the fetch fails, the image stays empty instead of
-failing the notification. The same notification conversion that handles browser
-AVIF/TIFF artwork handles native artwork. The track-info notification path now
-shows the track data for a paused player that has metadata; the default
-notification is reserved for a player with no track data.
+A single MediaRemote read can miss the artwork (one-shot `clients` reads drop
+bytes intermittently, and a snapshot right after a track change can be
+MIME-only), so resolution is not one-shot: `NowPlayingCoordinator` retries
+through `NowPlayingArtworkResolver` with a bounded budget (6 attempts within
+about 2 s), preferring the targeted `get --bundle-id` read over waiting for a
+fresh snapshot. When the budget expires the image stays empty instead of
+failing the notification, and the notification is posted metadata-only.
+Targeted-read bytes are cached only when the read observed the same track
+identity as the requesting client, so a read taken during a track transition
+can never be paired with another track's metadata. The same notification
+conversion that handles browser AVIF/TIFF artwork handles native artwork. The
+track-info notification path now shows the track data for a paused player that
+has metadata; the default notification is reserved for a player with no track
+data.
 
 The source excludes:
 

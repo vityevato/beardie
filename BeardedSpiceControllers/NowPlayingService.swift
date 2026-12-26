@@ -23,6 +23,17 @@ final class NowPlayingService {
     private let exclusionLock = NSLock()
     private var excludedBundleIdentifiers = Set<String>()
 
+    /// Last track-scoped (synthetic) artwork key resolved per source. When a
+    /// new key arrives for the same source, the previous key belongs to a
+    /// different track and its cache entry is stale. Accessed on `queue`.
+    private var lastSyntheticKeyBySource: [String: String] = [:]
+
+    /// Last artwork observations per source, used to detect mixed reads
+    /// (previous track's bytes paired with the current track's metadata).
+    /// Bounded per source: only the most recent identities are kept.
+    /// Accessed on `queue`.
+    private var artworkObservationsBySource: [String: [NowPlayingArtworkObservation]] = [:]
+
     private var lastError: String?
     private var lastRefreshAt: Date?
     private var lastSnapshot: NowPlayingSnapshot?
@@ -89,6 +100,9 @@ final class NowPlayingService {
                             self.lastSnapshot = snapshot
                             self.lastRefreshAt = snapshot.refreshedAt
                             self.lastError = nil
+                            for client in clients {
+                                self.recordHealthyArtwork(client)
+                            }
                             completion(.success(snapshot))
                         } catch {
                             self.lastError = error.localizedDescription
@@ -120,11 +134,35 @@ final class NowPlayingService {
 
     /// Returns the artwork bytes for one client. The snapshot normally carries
     /// the artwork bytes (and thus a content fingerprint); when a client only
-    /// reports the artwork MIME type, the service fetches the image on demand
-    /// through `get --bundle-id` for that client's effective bundle. Only the
+    /// reports the artwork MIME type, the service resolves the image through a
+    /// bounded wait plus a verified targeted `get --bundle-id` read. Only the
     /// selected/playing client is requested this way.
     func artwork(fingerprint: String, completion: @escaping (Data?) -> Void) {
         queue.async {
+            // Mixed-read guard for fingerprint keys: a `clients` read taken
+            // at the track-transition boundary can pair the new track's
+            // metadata with the previous track's bytes, handing the app a
+            // client whose fingerprint belongs to another track. The
+            // requesting client recorded in the last snapshot exposes that
+            // pairing, so reject the request before the cache can serve the
+            // stale bytes.
+            if !NowPlayingClient.isSyntheticArtworkKey(fingerprint),
+               let requester = self.lastSnapshot?.clients.first(where: {
+                   $0.artworkRequestIdentifier == fingerprint
+               }),
+               self.isMixedRead(
+                   source: requester.sourceIdentifier,
+                   identity: requester.trackIdentityKey,
+                   fingerprint: fingerprint
+               ) {
+                DDLogDebug(
+                    "NowPlaying artwork: fingerprint request rejected as mixed read "
+                        + "key=\(fingerprint.prefix(12))"
+                )
+                completion(nil)
+                return
+            }
+
             if let artwork = self.artworkCache.data(for: fingerprint) {
                 completion(artwork)
                 return
@@ -141,7 +179,243 @@ final class NowPlayingService {
                 return
             }
 
-            let isSyntheticRequest = fingerprint.hasPrefix("request:")
+            if NowPlayingClient.isSyntheticArtworkKey(fingerprint) {
+                self.resolveSyntheticArtwork(
+                    requesting: client,
+                    bundleIdentifier: bundleIdentifier,
+                    key: fingerprint,
+                    completion: completion
+                )
+            } else {
+                self.refetchArtwork(
+                    fingerprint: fingerprint,
+                    bundleIdentifier: bundleIdentifier,
+                    completion: completion
+                )
+            }
+        }
+    }
+
+    /// Refetches the bytes of a content fingerprint whose cache entry was
+    /// evicted. The targeted read must report the same fingerprint, which
+    /// pins the content: a mixed read produces a different fingerprint and
+    /// is rejected by the equality check.
+    private func refetchArtwork(
+        fingerprint: String,
+        bundleIdentifier: String,
+        completion: @escaping (Data?) -> Void
+    ) {
+        guard let runner else {
+            completion(nil)
+            return
+        }
+        runner.run(
+            arguments: ["get", "--bundle-id=\(bundleIdentifier)"],
+            timeout: 8
+        ) { result in
+            self.queue.async {
+                guard case .success(let data) = result else {
+                    completion(nil)
+                    return
+                }
+                do {
+                    let clients = try NowPlayingParser.parseClientList(
+                        from: data,
+                        artworkCache: self.artworkCache
+                    )
+                    guard
+                        clients.contains(where: { $0.artworkFingerprint == fingerprint }),
+                        let artwork = self.artworkCache.data(for: fingerprint)
+                    else {
+                        completion(nil)
+                        return
+                    }
+                    DDLogDebug(
+                        "NowPlaying artwork: refetched bundle=\(bundleIdentifier) "
+                            + "bytes=\(artwork.count) key=\(fingerprint.prefix(12))"
+                    )
+                    completion(artwork)
+                } catch {
+                    DDLogError(
+                        "NowPlaying artwork fetch failed: \(error.localizedDescription)"
+                    )
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    /// Resolves artwork for a client that reports only an artwork MIME type.
+    ///
+    /// The triggering snapshot carries no bytes for that client, and a
+    /// targeted read taken during the MIME-only window after a track change
+    /// can return a mixed read (new metadata, previous track's bytes). The
+    /// service therefore never stores bytes from a read taken while the
+    /// triggering snapshot had no artworkData: it first waits (bounded) for
+    /// the source to report the current track's bytes, and only then falls
+    /// back to a single verified targeted read.
+    private func resolveSyntheticArtwork(
+        requesting client: NowPlayingClient,
+        bundleIdentifier: String,
+        key: String,
+        completion: @escaping (Data?) -> Void
+    ) {
+        // When the track identity changed, the previous key's entry belongs
+        // to another track; drop it so it can never be served again.
+        if let source = NowPlayingClient.syntheticArtworkSource(key) {
+            if let stale = lastSyntheticKeyBySource[source], stale != key {
+                artworkCache.remove(fingerprint: stale)
+            }
+            lastSyntheticKeyBySource[source] = key
+        }
+
+        waitForArtworkData(
+            requesting: client,
+            bundleIdentifier: bundleIdentifier,
+            key: key,
+            attempt: 0,
+            deadline: Date().addingTimeInterval(Self.syntheticArtworkWaitBudget),
+            completion: completion
+        )
+    }
+
+    /// Polls fresh snapshots until the source reports the requesting track's
+    /// artwork bytes, within a bounded budget. Bytes that arrive through a
+    /// snapshot read are safe to serve: they were decoded for the current
+    /// track identity and cached under their content fingerprint while
+    /// parsing.
+    private func waitForArtworkData(
+        requesting client: NowPlayingClient,
+        bundleIdentifier: String,
+        key: String,
+        attempt: Int,
+        deadline: Date,
+        completion: @escaping (Data?) -> Void
+    ) {
+        snapshot(force: true) { result in
+            self.queue.async {
+                if case .success(let snapshot) = result,
+                   let polled = snapshot.clients.first(where: {
+                       $0.sourceIdentifier == client.sourceIdentifier
+                   }),
+                   NowPlayingSyntheticArtworkPolicy.acceptsSnapshotArtwork(
+                       requesting: client,
+                       polled: polled,
+                       observations: self.artworkObservationsBySource[client.sourceIdentifier] ?? []
+                   ),
+                   let fingerprint = polled.artworkFingerprint,
+                   let artwork = self.artworkCache.data(for: fingerprint)
+                {
+                    self.artworkCache.store(artwork, fingerprint: key)
+                    DDLogDebug(
+                        "NowPlaying artwork: waited for bytes bundle=\(bundleIdentifier) "
+                            + "key=\(key.prefix(12)) bytes=\(artwork.count)"
+                    )
+                    completion(artwork)
+                    return
+                }
+
+                if attempt + 1 < Self.syntheticArtworkWaitAttempts, Date() < deadline {
+                    self.queue.asyncAfter(deadline: .now() + Self.syntheticArtworkWaitInterval) {
+                        self.waitForArtworkData(
+                            requesting: client,
+                            bundleIdentifier: bundleIdentifier,
+                            key: key,
+                            attempt: attempt + 1,
+                            deadline: deadline,
+                            completion: completion
+                        )
+                    }
+                } else {
+                    self.probeSyntheticArtwork(
+                        requesting: client,
+                        bundleIdentifier: bundleIdentifier,
+                        key: key,
+                        completion: completion
+                    )
+                }
+            }
+        }
+    }
+
+    /// Last resort for clients that never report artwork bytes (WebKit-style
+    /// steady state): one targeted `get --bundle-id` read, accepted only
+    /// after the synthetic artwork policy checks pass. Rejected reads are
+    /// never cached.
+    private func probeSyntheticArtwork(
+        requesting client: NowPlayingClient,
+        bundleIdentifier: String,
+        key: String,
+        completion: @escaping (Data?) -> Void
+    ) {
+        guard let runner else {
+            completion(nil)
+            return
+        }
+        runner.run(
+            arguments: ["get", "--bundle-id=\(bundleIdentifier)"],
+            timeout: 8
+        ) { result in
+            self.queue.async {
+                guard case .success(let data) = result else {
+                    completion(nil)
+                    return
+                }
+                do {
+                    let clients = try NowPlayingParser.parseClientList(
+                        from: data,
+                        artworkCache: self.artworkCache
+                    )
+                    let fetched = clients.first(where: {
+                        $0.sourceIdentifier == client.sourceIdentifier
+                    })
+                    guard
+                        let fetched,
+                        let fingerprint = fetched.artworkFingerprint,
+                        NowPlayingSyntheticArtworkPolicy.acceptsTargetedRead(
+                            requesting: client,
+                            fetched: fetched,
+                            observations: self.artworkObservationsBySource[client.sourceIdentifier] ?? []
+                        ),
+                        let artwork = self.artworkCache.data(for: fingerprint)
+                    else {
+                        DDLogDebug(
+                            "NowPlaying artwork: synthetic probe rejected "
+                                + "bundle=\(bundleIdentifier) key=\(key.prefix(12))"
+                        )
+                        completion(nil)
+                        return
+                    }
+                    self.artworkCache.store(artwork, fingerprint: key)
+                    self.recordHealthyArtwork(fetched)
+                    DDLogDebug(
+                        "NowPlaying artwork: fetched bundle=\(bundleIdentifier) "
+                            + "bytes=\(artwork.count) key=\(key.prefix(12))"
+                    )
+                    completion(artwork)
+                } catch {
+                    DDLogError(
+                        "NowPlaying artwork fetch failed: \(error.localizedDescription)"
+                    )
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    /// Reads the artwork for one bundle through a targeted `get --bundle-id`
+    /// read. One-shot `clients` reads intermittently drop artworkData while
+    /// keeping the track metadata; the targeted read is the reliable source
+    /// for those gaps. The payload pairs the bytes with the client identity
+    /// observed by the read so the app can verify the artwork belongs to the
+    /// requested track before caching or showing it. Bytes previously
+    /// observed under a different track identity are rejected as mixed reads.
+    func targetedArtwork(bundleIdentifier: String, completion: @escaping (Data?) -> Void) {
+        queue.async {
+            guard let runner = self.runner else {
+                completion(nil)
+                return
+            }
             runner.run(
                 arguments: ["get", "--bundle-id=\(bundleIdentifier)"],
                 timeout: 8
@@ -156,34 +430,39 @@ final class NowPlayingService {
                             from: data,
                             artworkCache: self.artworkCache
                         )
-                        let fetched = clients.first {
-                            $0.artworkFingerprint == fingerprint
-                                || (isSyntheticRequest && $0.sourceIdentifier == client.sourceIdentifier)
+                        let target = bundleIdentifier.lowercased()
+                        let matches = clients.filter {
+                            ($0.effectiveBundleIdentifier ?? "").lowercased() == target
+                                || ($0.bundleIdentifier ?? "").lowercased() == target
                         }
-                        guard let fetched else {
+                        guard
+                            let client = matches.max(by: {
+                                Self.targetedArtworkScore($0) < Self.targetedArtworkScore($1)
+                            }),
+                            let fingerprint = client.artworkFingerprint,
+                            let artwork = self.artworkCache.data(for: fingerprint),
+                            !self.isMixedRead(
+                                source: client.sourceIdentifier,
+                                identity: client.trackIdentityKey,
+                                fingerprint: fingerprint
+                            )
+                        else {
                             completion(nil)
                             return
                         }
-                        let realFingerprint = fetched.artworkFingerprint
-                        let artwork = realFingerprint.flatMap {
-                            self.artworkCache.data(for: $0)
-                        } ?? self.artworkCache.data(for: fingerprint)
-                        guard let artwork else {
-                            completion(nil)
-                            return
-                        }
-                        if let realFingerprint, realFingerprint != fingerprint {
-                            self.artworkCache.store(artwork, fingerprint: realFingerprint)
-                        }
-                        self.artworkCache.store(artwork, fingerprint: fingerprint)
-                        DDLogDebug(
-                            "NowPlaying artwork: fetched bundle=\(bundleIdentifier) "
-                                + "bytes=\(artwork.count) key=\(fingerprint.prefix(12))"
+                        self.recordHealthyArtwork(client)
+                        let payload = NowPlayingTargetedArtwork(
+                            client: client,
+                            artworkData: artwork
                         )
-                        completion(artwork)
+                        DDLogDebug(
+                            "NowPlaying artwork: targeted read bundle=\(bundleIdentifier) "
+                                + "bytes=\(artwork.count) fingerprint=\(fingerprint.prefix(12))"
+                        )
+                        completion(try? JSONEncoder().encode(payload))
                     } catch {
                         DDLogError(
-                            "NowPlaying artwork fetch failed: \(error.localizedDescription)"
+                            "NowPlaying targeted artwork read failed: \(error.localizedDescription)"
                         )
                         completion(nil)
                     }
@@ -191,6 +470,74 @@ final class NowPlayingService {
             }
         }
     }
+
+    private static func targetedArtworkScore(_ client: NowPlayingClient) -> Int {
+        var score = 0
+        if client.isPlaying {
+            score += 4
+        }
+        if client.title != nil {
+            score += 2
+        }
+        return score
+    }
+
+    /// Records an artwork observation for mixed-read detection. Mixed reads
+    /// are never recorded, so a polluted observation cannot destroy the
+    /// evidence; reads without bytes (the MIME-only window) keep the previous
+    /// observations.
+    private func recordHealthyArtwork(_ client: NowPlayingClient) {
+        guard let fingerprint = client.artworkFingerprint else {
+            return
+        }
+        let identity = client.trackIdentityKey
+        guard !isMixedRead(
+            source: client.sourceIdentifier,
+            identity: identity,
+            fingerprint: fingerprint
+        ) else {
+            return
+        }
+
+        var observations = artworkObservationsBySource[client.sourceIdentifier] ?? []
+        if let index = observations.firstIndex(where: { $0.trackIdentity == identity }) {
+            observations[index] = NowPlayingArtworkObservation(
+                trackIdentity: identity,
+                fingerprint: fingerprint
+            )
+        } else {
+            observations.append(
+                NowPlayingArtworkObservation(
+                    trackIdentity: identity,
+                    fingerprint: fingerprint
+                )
+            )
+        }
+        if observations.count > Self.maxArtworkObservationsPerSource {
+            observations.removeFirst(observations.count - Self.maxArtworkObservationsPerSource)
+        }
+        artworkObservationsBySource[client.sourceIdentifier] = observations
+    }
+
+    private func isMixedRead(
+        source: String,
+        identity: String,
+        fingerprint: String
+    ) -> Bool {
+        NowPlayingSyntheticArtworkPolicy.isMixedRead(
+            observations: artworkObservationsBySource[source] ?? [],
+            trackIdentity: identity,
+            fingerprint: fingerprint
+        )
+    }
+
+    private static let maxArtworkObservationsPerSource = 4
+
+    /// Bounded wait for the source to report artworkData for a MIME-only
+    /// client, aligned with the app-side artwork retry budget.
+    private static let syntheticArtworkWaitBudget: TimeInterval = 2.0
+    private static let syntheticArtworkWaitAttempts: Int = 5
+    private static let syntheticArtworkWaitInterval: TimeInterval = 0.25
 
     // MARK: - Targeted commands
 
