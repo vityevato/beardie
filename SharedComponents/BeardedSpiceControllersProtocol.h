@@ -42,6 +42,16 @@
 - (void)getNowPlayingArtworkWithFingerprint:(NSString *)fingerprint
                                  completion:(void (^)(NSData * _Nullable artworkData))completion;
 
+/// Returns a JSON-encoded `NowPlayingTargetedArtwork` for the MediaRemote
+/// client of one bundle, read with a targeted `get --bundle-id` call, or nil
+/// when the client is unknown or reports no artwork bytes. One-shot snapshot
+/// reads intermittently drop artwork while keeping the track metadata; the
+/// targeted read is the reliable source for those gaps. The payload pairs the
+/// bytes with the client identity observed by the read so the caller can
+/// verify the artwork belongs to the requested track.
+- (void)getNowPlayingTargetedArtworkWithBundle:(NSString *)bundleIdentifier
+                                   completion:(void (^)(NSData * _Nullable artworkJSON))completion;
+
 /// Clears a stale MediaRemote election override and invalidates the cache.
 - (void)resetNowPlayingWithCompletion:(void (^)(BOOL success))completion;
 

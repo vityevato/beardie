@@ -251,8 +251,13 @@ final class NowPlayingCoordinator: NSObject {
     /// Returns a local file URL with the artwork bytes for one client.
     ///
     /// The snapshot usually carries an artwork fingerprint (and sometimes the
-    /// bytes); clients that only report a MIME type use a stable request key
-    /// and the XPC service fetches the image on demand. The shared
+    /// bytes); clients that only report a MIME type use a track-scoped request
+    /// key and the XPC service fetches the image on demand. A single MediaRemote
+    /// read can miss the artwork (one-shot reads intermittently drop the bytes
+    /// and a snapshot right after a track change can be MIME-only), so a miss
+    /// is not final: the resolution retries with a bounded budget, preferring
+    /// the targeted `get --bundle-id` read, and degrades to `nil` (a
+    /// metadata-only notification) when the budget expires. The shared
     /// `NowPlayingArtworkStore` caches the result for both browser and native
     /// adapters. Callers must use this only for the selected/playing client, not
     /// for every client in a snapshot.
@@ -260,10 +265,7 @@ final class NowPlayingCoordinator: NSObject {
         for client: NowPlayingClient,
         timeout: TimeInterval = 8
     ) -> URL? {
-        guard isEnabled,
-              client.hasArtwork,
-              let fingerprint = client.artworkRequestIdentifier
-        else {
+        guard isEnabled else {
             return nil
         }
         guard !Thread.isMainThread else {
@@ -272,10 +274,74 @@ final class NowPlayingCoordinator: NSObject {
         }
 
         let store = NowPlayingArtworkStore.shared
+        let hardDeadline = Date().addingTimeInterval(max(0, timeout))
+
+        let url = NowPlayingArtworkResolver.resolve(
+            maxAttempts: artworkRetryAttempts,
+            budget: artworkRetryBudget,
+            retryDelay: artworkRetryDelay
+        ) {
+            Self.resolveArtworkAttempt(
+                client,
+                store: store,
+                hardDeadline: hardDeadline
+            )
+        }
+
+        if url == nil {
+            DDLogDebug(
+                "NowPlaying artwork: unresolved bundle=\(client.effectiveBundleIdentifier ?? "unknown"); "
+                    + "continuing without artwork"
+            )
+        }
+        return url
+    }
+
+    /// One bounded artwork resolution attempt: the shared store cache, then
+    /// the keyed XPC fetch, then the targeted `get --bundle-id` read.
+    private static func resolveArtworkAttempt(
+        _ client: NowPlayingClient,
+        store: NowPlayingArtworkStore,
+        hardDeadline: Date
+    ) -> URL? {
         if let cached = store.cachedFileURL(for: client) {
             return cached
         }
+        guard currentClient() != nil else {
+            return nil
+        }
 
+        // Keyed fetch first: the XPC service serves fingerprint cache hits
+        // without launching a process, and resolves track-scoped keys with
+        // its own bounded wait plus verified targeted read.
+        if client.hasArtwork,
+           let fingerprint = client.artworkRequestIdentifier,
+           let url = fetchAndStoreArtwork(
+               fingerprint,
+               for: client,
+               store: store,
+               timeout: min(artworkFetchTimeout, max(0.5, hardDeadline.timeIntervalSinceNow))
+           ) {
+            return url
+        }
+
+        // Targeted read: the reliable source across the transient gaps that
+        // drop artwork from one-shot `clients` snapshots.
+        return fetchTargetedArtwork(
+            for: client,
+            store: store,
+            timeout: min(artworkFetchTimeout, max(0.5, hardDeadline.timeIntervalSinceNow))
+        )
+    }
+
+    /// Fetches the artwork bytes for a request key through the XPC service and
+    /// caches them for the client.
+    private static func fetchAndStoreArtwork(
+        _ fingerprint: String,
+        for client: NowPlayingClient,
+        store: NowPlayingArtworkStore,
+        timeout: TimeInterval
+    ) -> URL? {
         guard let xpcClient = currentClient() else {
             return nil
         }
@@ -293,9 +359,6 @@ final class NowPlayingCoordinator: NSObject {
               !data.isEmpty,
               let url = store.store(data: data, for: client)
         else {
-            DDLogDebug(
-                "NowPlaying artwork: fingerprint=\(fingerprint.prefix(12)) unavailable"
-            )
             return nil
         }
 
@@ -305,6 +368,51 @@ final class NowPlayingCoordinator: NSObject {
         )
         return url
     }
+
+    /// Reads the artwork for the client's bundle through the targeted XPC read
+    /// and caches it only when the read observed the same track as the caller.
+    private static func fetchTargetedArtwork(
+        for client: NowPlayingClient,
+        store: NowPlayingArtworkStore,
+        timeout: TimeInterval
+    ) -> URL? {
+        guard let bundleIdentifier = client.effectiveBundleIdentifier ?? client.bundleIdentifier,
+              !bundleIdentifier.isEmpty,
+              let xpcClient = currentClient()
+        else {
+            return nil
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var payload: NowPlayingTargetedArtwork?
+        xpcClient.fetchTargetedArtwork(bundleIdentifier: bundleIdentifier) { result in
+            if case .success(let read) = result {
+                payload = read
+            }
+            semaphore.signal()
+        }
+        guard semaphore.wait(timeout: .now() + timeout) == .success,
+              let payload,
+              !payload.artworkData.isEmpty
+        else {
+            return nil
+        }
+
+        // The store enforces the identity rule: the bytes are cached only
+        // when the targeted read observed the same track as the caller, so a
+        // read taken during a track transition can never be paired with
+        // another track's metadata.
+        return store.storeTargetedArtwork(payload, for: client)
+    }
+
+    /// Bounded artwork retry shape. MediaRemote one-shot reads intermittently
+    /// drop artworkData (about 0.1-1.5 s after a track change, plus isolated
+    /// mid-track misses), so resolution retries a few times within a short
+    /// wall budget instead of giving up on the first miss.
+    private static let artworkRetryAttempts = 6
+    private static let artworkRetryBudget: TimeInterval = 2.0
+    private static let artworkRetryDelay: TimeInterval = 0.25
+    private static let artworkFetchTimeout: TimeInterval = 4.0
 
     /// Returns the cached local artwork file URL without starting an XPC fetch.
     /// Native adapters use this from `trackInfo()` so a notification never
@@ -419,6 +527,46 @@ final class NowPlayingCoordinator: NSObject {
     }
 }
 
+/// Bounded retry loop for artwork resolution.
+///
+/// MediaRemote one-shot reads intermittently drop artwork bytes and a
+/// snapshot right after a track change can be MIME-only, so a single miss is
+/// not final. The loop calls `resolveAttempt` up to `maxAttempts` times
+/// within `budget` seconds of wall time and returns `nil` when both bounds
+/// expire, letting the caller degrade to a metadata-only notification. It
+/// never loops unboundedly and sleeps between attempts, so it must run off
+/// the main thread.
+enum NowPlayingArtworkResolver {
+
+    /// Runs the bounded resolution loop and returns the first resolved file
+    /// URL, or `nil` when the attempt or wall budget expires.
+    static func resolve(
+        maxAttempts: Int = 6,
+        budget: TimeInterval = 2.0,
+        retryDelay: TimeInterval = 0.25,
+        sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+        resolveAttempt: () -> URL?
+    ) -> URL? {
+        let attempts = max(1, maxAttempts)
+        let start = Date()
+        var attempt = 0
+        while attempt < attempts {
+            attempt += 1
+            if let url = resolveAttempt() {
+                return url
+            }
+            guard attempt < attempts else {
+                break
+            }
+            guard Date().timeIntervalSince(start) + retryDelay < budget else {
+                break
+            }
+            sleep(retryDelay)
+        }
+        return nil
+    }
+}
+
 /// Shared on-disk and in-memory cache for MediaRemote artwork. Browser and
 /// native adapters both resolve artwork through this single store.
 final class NowPlayingArtworkStore {
@@ -479,8 +627,54 @@ final class NowPlayingArtworkStore {
         lock.lock()
         memory[key] = url
         lock.unlock()
+        if NowPlayingClient.isSyntheticArtworkKey(key) {
+            purgeOrphanedSyntheticFiles()
+        }
         return url
     }
+
+    /// Stores the bytes of a targeted `get --bundle-id` read for a client.
+    ///
+    /// The read pairs the bytes with the client identity it observed. The
+    /// bytes are cached only when that identity matches the caller's client,
+    /// so a read taken during a track transition can never be paired with
+    /// another track's metadata. The file is stored under the caller's request
+    /// key (when it carries one) and under the freshly read content
+    /// fingerprint, so later lookups with a fresh snapshot client hit the
+    /// cache. Returns the URL for the caller's metadata, or `nil` when the
+    /// identity check fails.
+    func storeTargetedArtwork(
+        _ payload: NowPlayingTargetedArtwork,
+        for client: NowPlayingClient
+    ) -> URL? {
+        guard !payload.artworkData.isEmpty,
+              payload.client.trackIdentityKey == client.trackIdentityKey
+        else {
+            DDLogDebug(
+                "NowPlaying artwork: targeted read skipped, track identity mismatch "
+                    + "bundle=\(client.effectiveBundleIdentifier ?? "unknown")"
+            )
+            return nil
+        }
+
+        var stored: URL?
+        if client.hasArtwork,
+           let url = store(data: payload.artworkData, for: client) {
+            stored = url
+        }
+        if let fingerprint = payload.client.artworkFingerprint,
+           fingerprint != client.artworkRequestIdentifier,
+           let url = store(data: payload.artworkData, for: payload.client) {
+            stored = stored ?? url
+        }
+        return stored
+    }
+
+    /// The number of track-scoped files kept in the cache directory. Files of
+    /// tracks that are no longer playing are never served again; keeping a
+    /// small bound lets recently played tracks stay warm.
+    private static let maxSyntheticFiles = 8
+    private static let syntheticFileNamePrefix = "synthetic-"
 
     private func fileURL(for key: String, mimeType: String?) -> URL? {
         guard let directory = cacheDirectory() else {
@@ -527,9 +721,59 @@ final class NowPlayingArtworkStore {
 
     /// The artwork request identifier can contain bundle and MIME separators.
     /// Hash it so it cannot create nested paths or collide with another key.
+    /// Track-scoped (synthetic) keys produce one file per track and are
+    /// prefixed so orphaned per-track files can be purged without touching
+    /// the content-addressed fingerprint files.
     private func fileName(for key: String) -> String {
         let digest = SHA256.hash(data: Data(key.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        let hashed = digest.map { String(format: "%02x", $0) }.joined()
+        return NowPlayingClient.isSyntheticArtworkKey(key)
+            ? Self.syntheticFileNamePrefix + hashed
+            : hashed
+    }
+
+    /// Removes orphaned per-track files beyond a small bound.
+    ///
+    /// A synthetic request key produces one file per track; once the track is
+    /// gone the file is never served again (the key changes with the track).
+    /// Content-addressed fingerprint files are left untouched. Best effort:
+    /// enumeration and removal failures are ignored.
+    private func purgeOrphanedSyntheticFiles() {
+        guard let directory = cacheDirectory() else {
+            return
+        }
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return
+        }
+
+        let syntheticFiles = entries.filter {
+            $0.lastPathComponent.hasPrefix(Self.syntheticFileNamePrefix)
+        }
+        guard syntheticFiles.count > Self.maxSyntheticFiles else {
+            return
+        }
+
+        let ordered = syntheticFiles.sorted {
+            modificationDate($0) > modificationDate($1)
+        }
+        for stale in ordered.dropFirst(Self.maxSyntheticFiles) {
+            do {
+                try fileManager.removeItem(at: stale)
+            } catch {
+                DDLogDebug(
+                    "NowPlaying artwork purge failed: \(error.localizedDescription)"
+                )
+            }
+        }
+    }
+
+    private func modificationDate(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            ?? .distantPast
     }
 
     private func fileExtension(for mimeType: String?) -> String {

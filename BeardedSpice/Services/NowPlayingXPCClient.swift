@@ -98,6 +98,33 @@ final class NowPlayingXPCClient {
         }
     }
 
+    /// Reads the artwork for one bundle through a targeted `get --bundle-id`
+    /// read. The payload pairs the bytes with the client identity observed by
+    /// the read, so the caller can verify the artwork belongs to the
+    /// requested track before caching or showing it.
+    func fetchTargetedArtwork(
+        bundleIdentifier: String,
+        completion: @escaping (Result<NowPlayingTargetedArtwork, Error>) -> Void
+    ) {
+        guard let proxy else {
+            completion(.failure(NowPlayingXPCError.proxyUnavailable))
+            return
+        }
+
+        proxy.getNowPlayingTargetedArtwork(withBundle: bundleIdentifier) { data in
+            guard let data,
+                  let payload = try? JSONDecoder().decode(
+                      NowPlayingTargetedArtwork.self,
+                      from: data
+                  )
+            else {
+                completion(.failure(NowPlayingXPCError.invalidPayload))
+                return
+            }
+            completion(.success(payload))
+        }
+    }
+
     func reset(completion: @escaping (Bool) -> Void) {
         guard let proxy else {
             completion(false)

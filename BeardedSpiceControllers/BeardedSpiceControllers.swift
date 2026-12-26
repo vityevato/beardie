@@ -71,6 +71,17 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         BSCService.shared.nowPlayingService.artwork(fingerprint: fingerprint, completion: completion)
     }
 
+    @objc(getNowPlayingTargetedArtworkWithBundle:completion:)
+    func getNowPlayingTargetedArtwork(
+        withBundle bundleIdentifier: String,
+        completion: @escaping (Data?) -> Void
+    ) {
+        BSCService.shared.nowPlayingService.targetedArtwork(
+            bundleIdentifier: bundleIdentifier,
+            completion: completion
+        )
+    }
+
     @objc(resetNowPlayingWithCompletion:)
     func resetNowPlaying(completion: @escaping (Bool) -> Void) {
         BSCService.shared.nowPlayingService.reset { success in
