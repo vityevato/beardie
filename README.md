@@ -86,6 +86,8 @@ The Now Playing extension uses the page's HTML media elements and the Media Sess
 
 Native applications are discovered through the macOS Now Playing system. They appear in Beardie when the application is playing or publishes track metadata (title, artist or album) and has a regular running application. Their system cover art is used for track notifications. Applications that do not register with the Now Playing system are not exposed.
 
+After Next/Previous, Beardie waits for the player to publish the new track before showing the track notification (up to 20 seconds for slow players), so the notification shows the track that is actually playing instead of the previous one.
+
 ### Supported Sonos players
 
 Beardie supports [Sonos](https://www.sonos.com/) players detected on the local network. In the `Controllers` preferences tab you can enable or disable individual Sonos rooms.

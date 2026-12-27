@@ -723,6 +723,35 @@ final class NotificationArtworkTests: XCTestCase {
         XCTAssertNotNil(CGImageSourceCreateWithURL(output as CFURL, nil))
     }
 
+    func testNeedsImageRefreshForRemoteAndLocalURLs() {
+        let remoteA = URL(string: "https://example.com/artwork-a.jpg")!
+        let remoteB = URL(string: "https://example.com/artwork-b.jpg")!
+        let local = URL(fileURLWithPath: "/tmp/beardie-test/notification_cover_cache.jpeg")
+
+        // A different remote URL must refresh.
+        XCTAssertTrue(
+            NotificationArtworkFile.needsImageRefresh(cachedURL: remoteA, incomingURL: remoteB)
+        )
+        // The same remote URL must not refresh: the download cache stays
+        // effective and the artwork is not re-downloaded per notification.
+        XCTAssertFalse(
+            NotificationArtworkFile.needsImageRefresh(cachedURL: remoteA, incomingURL: remoteA)
+        )
+        // The same LOCAL file URL must refresh: the NSImage (Sonos) path
+        // rewrites one constant file URL, so equality alone would pin the
+        // first artwork of the session forever.
+        XCTAssertTrue(
+            NotificationArtworkFile.needsImageRefresh(cachedURL: local, incomingURL: local)
+        )
+        // A missing cache always refreshes.
+        XCTAssertTrue(
+            NotificationArtworkFile.needsImageRefresh(cachedURL: nil, incomingURL: remoteA)
+        )
+        XCTAssertTrue(
+            NotificationArtworkFile.needsImageRefresh(cachedURL: nil, incomingURL: local)
+        )
+    }
+
     private func makeAVIFData() throws -> Data {
         let width = 8
         let height = 8

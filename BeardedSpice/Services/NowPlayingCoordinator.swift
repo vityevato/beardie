@@ -477,6 +477,82 @@ final class NowPlayingCoordinator: NSObject {
         return healthSync()?.targetedCommandsAvailable ?? false
     }
 
+    // MARK: - Track watch
+
+    /// Starts or extends the XPC track-change watch window for one bundle.
+    ///
+    /// Fire and forget from the caller's perspective: the XPC service runs
+    /// the adapter stream and self-terminates at the deadline. The completion
+    /// reports the initial state on a background queue and is optional. Used
+    /// by `TrackChangeNotifier` after a delivered next/previous command.
+    static func startTrackWatch(
+        bundleIdentifier: String,
+        deadlineSeconds: TimeInterval,
+        completion: ((NowPlayingTrackWatchState) -> Void)? = nil
+    ) {
+        guard isEnabled, let client = currentClient() else {
+            completion?(unstartedWatch(bundleIdentifier: bundleIdentifier))
+            return
+        }
+
+        client.startTrackWatch(
+            bundleIdentifier: bundleIdentifier,
+            deadlineSeconds: deadlineSeconds
+        ) { result in
+            switch result {
+            case .success(let state):
+                completion?(state)
+            case .failure(let error):
+                DDLogError(
+                    "NowPlaying track-watch start failed bundle=\(bundleIdentifier): "
+                        + "\(error.localizedDescription)"
+                )
+                completion?(unstartedWatch(bundleIdentifier: bundleIdentifier))
+            }
+        }
+    }
+
+    /// Reads the cheap in-memory track-watch state for one bundle. Blocks the
+    /// calling queue for at most `timeout`. Must not run on the main thread.
+    static func trackWatchState(
+        bundleIdentifier: String,
+        timeout: TimeInterval = 1
+    ) -> NowPlayingTrackWatchState? {
+        guard isEnabled else {
+            return nil
+        }
+        guard !Thread.isMainThread else {
+            DDLogError("NowPlaying track-watch state requested on the main thread")
+            return nil
+        }
+        guard let client = currentClient() else {
+            return nil
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: NowPlayingTrackWatchState?
+        client.fetchTrackWatchState(bundleIdentifier: bundleIdentifier) { watchResult in
+            if case .success(let state) = watchResult {
+                result = state
+            }
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + timeout)
+        return result
+    }
+
+    private static func unstartedWatch(
+        bundleIdentifier: String
+    ) -> NowPlayingTrackWatchState {
+        NowPlayingTrackWatchState(
+            state: .notStarted,
+            bundleIdentifier: bundleIdentifier,
+            trackIdentity: nil,
+            observedAt: nil,
+            deadline: nil
+        )
+    }
+
     // MARK: - Private
 
     private func currentClient() -> NowPlayingXPCClient? {

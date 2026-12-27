@@ -181,4 +181,53 @@ final class NowPlayingXPCClient {
             completion(.success(result))
         }
     }
+
+    /// Starts or extends the XPC track-change watch window for one bundle.
+    /// The completion reports the initial watch state.
+    func startTrackWatch(
+        bundleIdentifier: String,
+        deadlineSeconds: TimeInterval,
+        completion: @escaping (Result<NowPlayingTrackWatchState, Error>) -> Void
+    ) {
+        guard let proxy else {
+            completion(.failure(NowPlayingXPCError.proxyUnavailable))
+            return
+        }
+
+        proxy.startNowPlayingTrackWatch(
+            forBundle: bundleIdentifier,
+            deadlineSeconds: deadlineSeconds
+        ) { data in
+            guard
+                !data.isEmpty,
+                let state = try? JSONDecoder().decode(NowPlayingTrackWatchState.self, from: data)
+            else {
+                completion(.failure(NowPlayingXPCError.invalidPayload))
+                return
+            }
+            completion(.success(state))
+        }
+    }
+
+    /// Reads the cheap in-memory track-watch state for one bundle.
+    func fetchTrackWatchState(
+        bundleIdentifier: String,
+        completion: @escaping (Result<NowPlayingTrackWatchState, Error>) -> Void
+    ) {
+        guard let proxy else {
+            completion(.failure(NowPlayingXPCError.proxyUnavailable))
+            return
+        }
+
+        proxy.nowPlayingTrackWatchState(forBundle: bundleIdentifier) { data in
+            guard
+                !data.isEmpty,
+                let state = try? JSONDecoder().decode(NowPlayingTrackWatchState.self, from: data)
+            else {
+                completion(.failure(NowPlayingXPCError.invalidPayload))
+                return
+            }
+            completion(.success(state))
+        }
+    }
 }

@@ -140,6 +140,35 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         )
     }
 
+    @objc(startNowPlayingTrackWatchForBundle:deadlineSeconds:completion:)
+    func startNowPlayingTrackWatch(
+        forBundle bundleIdentifier: String,
+        deadlineSeconds: Double,
+        completion: @escaping (Data) -> Void
+    ) {
+        DDLogInfo(
+            "startNowPlayingTrackWatch bundle=\(bundleIdentifier) "
+                + "deadline=\(deadlineSeconds)s"
+        )
+        BSCService.shared.nowPlayingService.startTrackWatch(
+            bundleIdentifier: bundleIdentifier,
+            deadlineSeconds: deadlineSeconds
+        ) { state in
+            completion((try? JSONEncoder().encode(state)) ?? Data())
+        }
+    }
+
+    @objc(nowPlayingTrackWatchStateForBundle:completion:)
+    func nowPlayingTrackWatchState(
+        forBundle bundleIdentifier: String,
+        completion: @escaping (Data) -> Void
+    ) {
+        let state = BSCService.shared.nowPlayingService.trackWatchState(
+            bundleIdentifier: bundleIdentifier
+        )
+        completion((try? JSONEncoder().encode(state)) ?? Data())
+    }
+
     @objc(prepareForClosingConnectionWithCompletion:)
     func prepareForClosingConnection(completion: @escaping () -> Void) {
 

@@ -847,6 +847,57 @@ final class BrowserTargetResolverTests: XCTestCase {
         XCTAssertEqual(info.progress, "0:30 / 3:30")
     }
 
+    func testUpdateSystemClientRefreshesTrackMetadata() throws {
+        let now = Date()
+        let tab = makeTab(
+            tabId: 42,
+            mediaTitle: "Old Track",
+            artist: "Old Artist",
+            playbackState: "playing",
+            updatedAt: now
+        )
+        let instance = makeInstance(
+            bundleIdentifier: "com.apple.Safari",
+            tabs: [tab],
+            updatedAt: now
+        )
+        let oldClient = makeClient(
+            title: "Old Track",
+            artist: "Old Artist",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari"
+        )
+        let adapter = BrowserBridgeTabAdapter(
+            instance: instance,
+            tab: tab,
+            systemClient: oldClient
+        )
+        XCTAssertEqual(adapter.title(), "Old Track")
+
+        // The track-change notifier refreshes the matched client after an
+        // observed change; the adapter must then report the NEW track.
+        let newClient = makeClient(
+            title: "New Track",
+            artist: "New Artist",
+            album: "New Album",
+            bundleIdentifier: "com.apple.WebKit.GPU",
+            parentBundleIdentifier: "com.apple.Safari",
+            duration: 210,
+            elapsedTime: 5
+        )
+        adapter.update(
+            instance: instance,
+            tab: tab,
+            systemClient: newClient
+        )
+
+        XCTAssertEqual(adapter.title(), "New Track")
+        let info = try XCTUnwrap(adapter.trackInfo())
+        XCTAssertEqual(info.track, "New Track")
+        XCTAssertEqual(info.artist, "New Artist")
+        XCTAssertEqual(info.album, "New Album")
+    }
+
     func testSystemArtworkWinsForPlayingAndPausedTabs() throws {
         let now = Date()
         let pageArtwork = "https://example.com/page-cover.jpg"

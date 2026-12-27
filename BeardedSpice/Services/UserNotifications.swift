@@ -138,6 +138,18 @@ extension UserNotifications.Category {
 /// AVIF, which the notification attachment API rejects with UNErrorDomain 101.
 enum NotificationArtworkFile {
 
+    /// Whether the cached notification artwork must be re-created for the
+    /// incoming URL.
+    ///
+    /// Remote URLs keep the plain equality cache: the same remote artwork is
+    /// not downloaded again per session. Local file URLs ALWAYS refresh: the
+    /// NSImage (Sonos) path writes every cover to the same constant file
+    /// URL, so URL equality alone would reuse the first artwork of the
+    /// session forever (re-encoding a local JPEG is cheap and correct).
+    static func needsImageRefresh(cachedURL: URL?, incomingURL: URL) -> Bool {
+        cachedURL != incomingURL || incomingURL.isFileURL
+    }
+
     enum ConversionError: LocalizedError {
         case invalidImage
         case encodingFailed
@@ -257,7 +269,10 @@ extension UserNotifications {
                         content.body = body
                     }
                     if let imageUrl = imageUrl.flatMap( { return (($0.scheme?.count ?? 0 > 0 ? $0 : URL(string: "http:\($0.absoluteString)"))) }) {
-                        if self.imageCache?.url != imageUrl {
+                        if NotificationArtworkFile.needsImageRefresh(
+                            cachedURL: self.imageCache?.url,
+                            incomingURL: imageUrl
+                        ) {
                             if imageUrl.isFileURL {
                                 do {
                                     let data = try Data(contentsOf: imageUrl)

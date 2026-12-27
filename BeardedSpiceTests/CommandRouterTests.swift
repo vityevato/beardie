@@ -13,6 +13,22 @@ import XCTest
 
 final class CommandRouterTests: XCTestCase {
 
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // The app registers BeardedSpiceAlwaysShowNotification = YES in
+        // Defaults.plist, so the notification gate would be open during an
+        // app-host test run. Keep it closed here: the tests that predate the
+        // identity-aware watch must never reach the live shared notifier
+        // (real XPC watch processes, real notifications). The new track-watch
+        // tests open the gate explicitly with withTrackNotificationGateEnabled.
+        UserDefaults.standard.set(false, forKey: "BeardedSpiceAlwaysShowNotification")
+    }
+
+    override func tearDownWithError() throws {
+        UserDefaults.standard.removeObject(forKey: "BeardedSpiceAlwaysShowNotification")
+        try super.tearDownWithError()
+    }
+
     final class FakeRouting: NowPlayingRouting {
         var targetedCommandsAvailable = true
         var client: NowPlayingClient?
@@ -1283,12 +1299,15 @@ final class CommandRouterTests: XCTestCase {
             displayName: "Test Room",
             operations: SonosTabAdapter.Operations(
                 singleTrack: { .just(nil) },
+                singleImage: { _ in .never() },
                 singleTransportState: { .never() },
                 getTransportState: { .just(.playing) },
                 setTransport: { state in
                     setTransportCalls.append(state)
                     return .empty()
-                }
+                },
+                setNextTrack: { .never() },
+                setPreviousTrack: { .never() }
             )
         )
         let router = CommandRouter(
@@ -1351,6 +1370,463 @@ final class CommandRouterTests: XCTestCase {
         XCTAssertEqual(routing.commands.map(\.identifier), [2])
         XCTAssertEqual(bridge.commands.map(\.tabId), [8])
         XCTAssertEqual(bridge.commands.map(\.command), ["pause"])
+    }
+
+    // MARK: - Identity-aware track-change notification
+
+    /// Records the notifier schedules instead of running the live watch.
+    private final class RecordingTrackChangeNotifier: TrackChangeNotifying {
+        private let lock = NSLock()
+        private var recorded:
+            [(selection: BSActiveTab, tab: TabAdapter,
+              strategy: TrackChangeStrategy, baselineIdentity: String?)] = []
+
+        var schedules:
+            [(selection: BSActiveTab, tab: TabAdapter,
+              strategy: TrackChangeStrategy, baselineIdentity: String?)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+
+        func schedule(
+            selection: BSActiveTab,
+            tab: TabAdapter,
+            strategy: TrackChangeStrategy,
+            baselineIdentity: String?
+        ) {
+            lock.lock()
+            recorded.append((selection, tab, strategy, baselineIdentity))
+            lock.unlock()
+        }
+    }
+
+    /// Records the fixed-delay notification path without scheduling the real
+    /// delayed block or posting real notifications.
+    private final class RecordingSelection: BSActiveTab {
+        private let lock = NSLock()
+        private var delayedCount = 0
+        private var nowCount = 0
+
+        var delayedNotificationCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return delayedCount
+        }
+
+        var nowNotificationCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return nowCount
+        }
+
+        override func showNotificationDelayed(usingFallback useFallback: Bool) {
+            lock.lock()
+            delayedCount += 1
+            lock.unlock()
+        }
+
+        override func showNotificationNow(usingFallback useFallback: Bool) {
+            lock.lock()
+            nowCount += 1
+            lock.unlock()
+        }
+    }
+
+    private struct IdentityTrack: Track {
+        let queueItem: Int = 0
+        let duration: UInt = 180
+        let uri: String = "track://test"
+        let description: [TrackDescription: String]
+        let contentType: TrackContentType
+        let progress: GroupProgress? = nil
+
+        init(title: String?, artist: String?, album: String?) {
+            var description: [TrackDescription: String] = [:]
+            if let title {
+                description[.title] = title
+            }
+            if let artist {
+                description[.artist] = artist
+            }
+            if let album {
+                description[.album] = album
+            }
+            self.description = description
+            self.contentType = .musicTrack
+        }
+    }
+
+    /// Runs `body` with the notification gate and the Sonos seek options in
+    /// a deterministic state.
+    private func withTrackNotificationGateEnabled(_ body: () -> Void) {
+        UserDefaults.standard.set(true, forKey: "BeardedSpiceAlwaysShowNotification")
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "BeardedSpiceAlwaysShowNotification")
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        }
+        body()
+    }
+
+    private func makeSonosTab(
+        track: Single<Track?>,
+        transport: Single<TransportState> = .just(.stopped),
+        nextTrack: Completable = .empty(),
+        previousTrack: Completable = .empty()
+    ) -> SonosTabAdapter {
+        let operations = SonosTabAdapter.Operations(
+            singleTrack: { track },
+            singleImage: { _ in .never() },
+            singleTransportState: { transport },
+            getTransportState: { .just(.stopped) },
+            setTransport: { _ in .empty() },
+            setNextTrack: { nextTrack },
+            setPreviousTrack: { previousTrack }
+        )
+        return SonosTabAdapter(displayName: "Test Room", operations: operations)
+    }
+
+    func testNativeTrackChangeSchedulesIdentityAwareWatch() {
+        withTrackNotificationGateEnabled {
+            let routing = FakeRouting()
+            let client = makeClient()
+            routing.client = client
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: routing,
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = NowPlayingNativeTabAdapter(client: client)
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertEqual(routing.commands.map(\.identifier), [4])
+
+            let schedules = notifier.schedules
+            XCTAssertEqual(schedules.count, 1)
+            XCTAssertEqual(schedules.first?.baselineIdentity, client.trackIdentityKey)
+            guard case .mediaRemote(let bundle)? = schedules.first?.strategy else {
+                return XCTFail("expected the MediaRemote strategy")
+            }
+            XCTAssertEqual(bundle, "test.player")
+            // The fixed-delay path must not run for a covered command.
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+        }
+    }
+
+    func testNativeSkipDeliveryKeepsTheFixedDelayNotification() {
+        withTrackNotificationGateEnabled {
+            let routing = FakeRouting()
+            let client = makeSkipClient(interval: 30)
+            routing.client = client
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: routing,
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = NowPlayingNativeTabAdapter(client: client)
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertEqual(routing.commands.map(\.identifier), [17])
+
+            // A delivered seek is not covered: the old 2 s path stays.
+            XCTAssertTrue(notifier.schedules.isEmpty)
+            XCTAssertEqual(selection.delayedNotificationCount, 1)
+        }
+    }
+
+    func testFailedTrackDeliverySchedulesNothing() {
+        withTrackNotificationGateEnabled {
+            let routing = FakeRouting()
+            routing.failingCommands = [4]
+            let client = makeClient()
+            routing.client = client
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: routing,
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = NowPlayingNativeTabAdapter(client: client)
+
+            XCTAssertFalse(router.performNext(with: selection))
+            XCTAssertTrue(notifier.schedules.isEmpty)
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+        }
+    }
+
+    func testMatchedBridgeTrackChangeSchedulesIdentityAwareWatch() {
+        withTrackNotificationGateEnabled {
+            let routing = FakeRouting()
+            let bridge = FakeBridgeRouting()
+            let client = makeClient(supportedCommands: [
+                NowPlayingCommand(identifier: 4, name: "NextTrack", enabled: true)
+            ])
+            let adapter = makeBridgeAdapter(client: client)
+            routing.client = adapter.systemClient
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: routing,
+                bridgeRouting: bridge,
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = adapter
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertEqual(routing.commands.map(\.identifier), [4])
+            XCTAssertTrue(bridge.commands.isEmpty)
+
+            let schedules = notifier.schedules
+            XCTAssertEqual(schedules.count, 1)
+            XCTAssertEqual(schedules.first?.baselineIdentity, client.trackIdentityKey)
+            guard case .mediaRemote(let bundle)? = schedules.first?.strategy else {
+                return XCTFail("expected the MediaRemote strategy")
+            }
+            XCTAssertEqual(bundle, "test.player")
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+        }
+    }
+
+    func testPageOnlyBridgeTabKeepsTheFixedDelayNotification() {
+        withTrackNotificationGateEnabled {
+            let routing = FakeRouting()
+            routing.client = makeClient()
+            let bridge = FakeBridgeRouting()
+            bridge.activeInstanceIDs = ["safari-1"]
+            // No confident match: the page command delivers next.
+            let adapter = makeBridgeAdapter(client: nil)
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: routing,
+                bridgeRouting: bridge,
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = adapter
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertTrue(routing.commands.isEmpty)
+            XCTAssertEqual(bridge.commands.map(\.command), ["next"])
+
+            // Page fallback is not covered: the old 2 s path stays.
+            XCTAssertTrue(notifier.schedules.isEmpty)
+            XCTAssertEqual(selection.delayedNotificationCount, 1)
+        }
+    }
+
+    func testSonosNextSchedulesWatchWithTheSonosStrategy() {
+        withTrackNotificationGateEnabled {
+            let sonos = makeSonosTab(
+                track: .just(IdentityTrack(title: " Song ", artist: " Artist ", album: " Album ")),
+                nextTrack: .empty()
+            )
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: FakeRouting(),
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = sonos
+
+            XCTAssertTrue(router.performNext(with: selection))
+
+            let schedules = notifier.schedules
+            XCTAssertEqual(schedules.count, 1)
+            // The baseline is the bounded lightweight identity read taken
+            // BEFORE the command.
+            XCTAssertEqual(
+                schedules.first?.baselineIdentity,
+                "Song\u{1F}Artist\u{1F}Album"
+            )
+            guard case .sonos(let scheduledSonos)? = schedules.first?.strategy else {
+                return XCTFail("expected the Sonos strategy")
+            }
+            XCTAssertTrue(scheduledSonos === sonos)
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+            // The track path (no seek settings) records a non-seek delivery.
+            XCTAssertFalse(sonos.lastTrackCommandSeeked)
+        }
+    }
+
+    func testSonosPreviousSchedulesWatchWithTheSonosStrategy() {
+        withTrackNotificationGateEnabled {
+            let sonos = makeSonosTab(
+                track: .just(IdentityTrack(title: "Song", artist: nil, album: nil)),
+                previousTrack: .empty()
+            )
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: FakeRouting(),
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = sonos
+
+            XCTAssertTrue(router.performPrevious(with: selection))
+
+            XCTAssertEqual(notifier.schedules.count, 1)
+            guard case .sonos = notifier.schedules.first?.strategy else {
+                return XCTFail("expected the Sonos strategy")
+            }
+        }
+    }
+
+    func testSonosFailureSchedulesNothingAndReturnsFalse() {
+        withTrackNotificationGateEnabled {
+            struct SonosError: Error {}
+            let sonos = makeSonosTab(
+                track: .just(nil),
+                nextTrack: .error(SonosError())
+            )
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: FakeRouting(),
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = sonos
+
+            // false lets the caller run the adapter fallback path, which
+            // keeps the old fixed-delay notification.
+            XCTAssertFalse(router.performNext(with: selection))
+            XCTAssertTrue(notifier.schedules.isEmpty)
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+        }
+    }
+
+    func testSonosBaselineIsNilWhenTheLightweightReadTimesOut() {
+        withTrackNotificationGateEnabled {
+            // A hanging endpoint: the bounded read returns nil, the command
+            // still delivers and the watch starts without a baseline.
+            let sonos = makeSonosTab(
+                track: .never(),
+                nextTrack: .empty()
+            )
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: FakeRouting(),
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = sonos
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertEqual(notifier.schedules.count, 1)
+            XCTAssertNil(notifier.schedules.first?.baselineIdentity)
+        }
+    }
+
+    func testSonosSeekDeliveryUsesFixedDelayAndNoWatch() {
+        UserDefaults.standard.set(true, forKey: "BeardedSpiceAlwaysShowNotification")
+        UserDefaults.standard.set(true, forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "BeardedSpiceAlwaysShowNotification")
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        }
+        var nextTrackCalls = 0
+        let sonos = SonosTabAdapter(
+            displayName: "Test Room",
+            operations: SonosTabAdapter.Operations(
+                singleTrack: { .just(nil) },
+                singleImage: { _ in .never() },
+                singleTransportState: { .just(.stopped) },
+                getTransportState: { .just(.stopped) },
+                setTransport: { _ in .empty() },
+                setNextTrack: {
+                    nextTrackCalls += 1
+                    return .empty()
+                },
+                setPreviousTrack: { .empty() }
+            )
+        )
+        // A seeded seek session makes next() take the seek path: the
+        // position moves inside the same track and the identity never
+        // changes, so no identity watch may start.
+        sonos.seekSubject = BehaviorSubject(value: (pos: 60, duration: 300))
+
+        let notifier = RecordingTrackChangeNotifier()
+        let router = CommandRouter(
+            routing: FakeRouting(),
+            sonosTabs: { [] },
+            trackChangeNotifier: notifier
+        )
+        let selection = RecordingSelection()
+        selection.activeTab = sonos
+
+        XCTAssertTrue(router.performNext(with: selection))
+        XCTAssertTrue(sonos.lastTrackCommandSeeked)
+        XCTAssertEqual(nextTrackCalls, 0)
+        XCTAssertTrue(notifier.schedules.isEmpty)
+        // The old ~2 s fixed-delay path reads trackInfo at show time and
+        // carries the new position.
+        XCTAssertEqual(selection.delayedNotificationCount, 1)
+    }
+
+    func testSonosGateClosedSuppressesNotificationButDelivers() {
+        // Defaults.plist registers the seek options as true; keep them off so
+        // the delivery takes the track-change path.
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        defer {
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        }
+        // setUpWithError keeps the notification gate closed; a delivered
+        // Sonos command with a closed gate still returns true and must not
+        // schedule a watch or show a notification.
+        let sonos = makeSonosTab(
+            track: .just(IdentityTrack(title: "Song", artist: nil, album: nil)),
+            nextTrack: .empty()
+        )
+        let notifier = RecordingTrackChangeNotifier()
+        let router = CommandRouter(
+            routing: FakeRouting(),
+            sonosTabs: { [] },
+            trackChangeNotifier: notifier
+        )
+        let selection = RecordingSelection()
+        selection.activeTab = sonos
+
+        XCTAssertTrue(router.performNext(with: selection))
+        XCTAssertTrue(notifier.schedules.isEmpty)
+        XCTAssertEqual(selection.delayedNotificationCount, 0)
+    }
+
+    func testSonosPlayingRoomNoLongerSuppressesTheWatch() {
+        withTrackNotificationGateEnabled {
+            // A playing room sets needNoti=false. The old gate suppressed
+            // the delivered Sonos track command notification in that state;
+            // the new policy ignores needNoti for delivered commands.
+            let sonos = makeSonosTab(
+                track: .just(IdentityTrack(title: "Song", artist: nil, album: nil)),
+                transport: .just(.playing),
+                nextTrack: .empty()
+            )
+            sonos.needNoti = false
+            let notifier = RecordingTrackChangeNotifier()
+            let router = CommandRouter(
+                routing: FakeRouting(),
+                sonosTabs: { [] },
+                trackChangeNotifier: notifier
+            )
+            let selection = RecordingSelection()
+            selection.activeTab = sonos
+
+            XCTAssertTrue(router.performNext(with: selection))
+            XCTAssertEqual(notifier.schedules.count, 1)
+            XCTAssertEqual(selection.delayedNotificationCount, 0)
+        }
     }
 }
 

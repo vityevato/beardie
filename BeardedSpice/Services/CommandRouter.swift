@@ -176,6 +176,30 @@ final class CommandRouter: NSObject {
         let preferredInterval: Double?
     }
 
+    /// Detailed delivery classification for the track commands
+    /// (next/previous). The public Bool API is unchanged; the classification
+    /// decides which notification path runs.
+    enum TrackDelivery {
+        /// A successful system plan whose kind is `.track`: the player will
+        /// publish a new track. Covered by the identity-aware watch; the
+        /// payload is the bundle the command targeted.
+        case trackChange(bundleIdentifier: String)
+        /// A delivered seek (`.skip`/`.seekToPlaybackPosition`) or a
+        /// page-fallback command. Keeps the fixed-delay notification.
+        case other
+        /// Nothing was delivered.
+        case failed
+
+        var delivered: Bool {
+            switch self {
+            case .trackChange, .other:
+                return true
+            case .failed:
+                return false
+            }
+        }
+    }
+
     private struct BrowserPlayer {
         let instance: BrowserBridgeInstance
         let tab: BrowserBridgeTab
@@ -204,6 +228,7 @@ final class CommandRouter: NSObject {
     private let sonosTabsProvider: () -> [TabAdapter]
     private let disabledAppBundleIDsProvider: () -> Set<String>
     private let disabledWebHostsProvider: () -> Set<String>
+    private let trackChangeNotifier: TrackChangeNotifying
 
     init(
         routing: NowPlayingRouting = LiveNowPlayingRouting(),
@@ -214,13 +239,15 @@ final class CommandRouter: NSObject {
         },
         disabledWebHosts: @escaping () -> Set<String> = {
             ControllerRegistry.shared.disabledWebHosts
-        }
+        },
+        trackChangeNotifier: TrackChangeNotifying = TrackChangeNotifier.shared
     ) {
         self.routing = routing
         self.bridgeRouting = bridgeRouting
         self.sonosTabsProvider = sonosTabs
         self.disabledAppBundleIDsProvider = disabledAppBundleIDs
         self.disabledWebHostsProvider = disabledWebHosts
+        self.trackChangeNotifier = trackChangeNotifier
         super.init()
     }
 
@@ -247,26 +274,235 @@ final class CommandRouter: NSObject {
 
     @objc(performNextWithSelection:)
     func performNext(with selection: BSActiveTab) -> Bool {
-        guard let tab = selection.activeTab else {
-            return false
-        }
-        let performed = route(tab: tab, command: .next)
-        if performed {
-            notifyTrackChange(tab: tab, selection: selection)
-        }
-        return performed
+        performTrackCommand(.next, selection: selection)
     }
 
     @objc(performPreviousWithSelection:)
     func performPrevious(with selection: BSActiveTab) -> Bool {
+        performTrackCommand(.previous, selection: selection)
+    }
+
+    /// Delivers next/previous for the selected player.
+    ///
+    /// Covered commands — a confirmed `.track` system plan and Sonos
+    /// next/previous delivered through the adapter — hand the notification
+    /// to `TrackChangeNotifier`, which waits for the observed track identity
+    /// change instead of the fixed delay. Every other delivery keeps the
+    /// fixed-delay notification. The public Bool result is unchanged: `true`
+    /// means a transport delivered the command.
+    private func performTrackCommand(_ command: RoutedCommand, selection: BSActiveTab) -> Bool {
         guard let tab = selection.activeTab else {
             return false
         }
-        let performed = route(tab: tab, command: .previous)
-        if performed {
-            notifyTrackChange(tab: tab, selection: selection)
+
+        // Sonos: the router delivers the command through the adapter itself,
+        // preserving the old BSActiveTab call order.
+        if let sonos = tab as? SonosTabAdapter {
+            return performSonosTrackCommand(sonos, selection: selection, command: command)
         }
-        return performed
+
+        // The baseline identity is captured BEFORE routing. Only covered
+        // players have one; page-only (unmatched) tabs return nil and keep
+        // the fixed-delay notification.
+        let baselineIdentity = trackChangeBaseline(for: tab)
+        let delivery = routeDetailed(tab: tab, command: command)
+        handleTrackDelivery(
+            delivery,
+            tab: tab,
+            selection: selection,
+            baselineIdentity: baselineIdentity
+        )
+        return delivery.delivered
+    }
+
+    /// Delivers next/previous to a Sonos room through its adapter.
+    ///
+    /// Preserves the adapter-command-first call order of the old
+    /// `BSActiveTab` path. The baseline identity is read before the command
+    /// with the bounded lightweight read. Delivery classification:
+    /// - seek path (podcast/long-track seek settings): fixed-delay
+    ///   notification (~2 s, reads trackInfo at show time, carries the new
+    ///   position); no identity watch;
+    /// - track-change path: the identity-aware watch takes over the
+    ///   notification;
+    /// - failure: returns false so the caller runs the adapter fallback,
+    ///   which keeps the old fixed-delay behavior.
+    ///
+    /// Notification policy for delivered commands: always notify unless the
+    /// `BeardedSpiceAlwaysShowNotification` setting is off or the PLAYER app
+    /// is frontmost. The old `needNoti`/`showNotifications()` gate is not
+    /// part of this branch. A closed gate logs the reason and still returns
+    /// true (delivered).
+    private func performSonosTrackCommand(
+        _ sonos: SonosTabAdapter,
+        selection: BSActiveTab,
+        command: RoutedCommand
+    ) -> Bool {
+        guard command == .next || command == .previous else {
+            return false
+        }
+
+        let commandName = command == .next ? "next" : "previous"
+
+        // The baseline identity is captured BEFORE routing, like every other
+        // covered player. Identity-read and command durations are logged as
+        // evidence for future bounded-wait decisions.
+        let identityStart = Date()
+        let baselineIdentity = sonos.trackIdentity()
+        let identityMs = Date().timeIntervalSince(identityStart)
+
+        // The old BSActiveTab path wrapped the adapter command and the gates
+        // in @try; keep that exception safety. An exception leaves the
+        // command undelivered and the caller runs the adapter fallback.
+        var performed = false
+        var alwaysShow = false
+        var playerFrontmost = false
+        let commandStart = Date()
+        let exception = tryBlock {
+            performed = command == .next ? sonos.next() : sonos.previous()
+            if performed {
+                alwaysShow = alwaysShowNotification()
+                playerFrontmost = sonos.frontmost()
+            }
+        }
+        let commandMs = Date().timeIntervalSince(commandStart)
+        guard exception == nil else {
+            DDLogDebug(
+                "CommandRouter: sonos \(commandName) raised an exception; "
+                    + "adapter fallback keeps the fixed-delay notification"
+            )
+            return performed
+        }
+        guard performed else {
+            DDLogDebug(
+                "CommandRouter: sonos \(commandName) failed "
+                    + "(identityReadMs=\(Int(identityMs * 1000)) "
+                    + "commandMs=\(Int(commandMs * 1000))); "
+                    + "adapter fallback keeps the fixed-delay notification"
+            )
+            return false
+        }
+
+        // The seek path (podcast / long-track seek settings) moves the
+        // position inside the SAME track: the identity never changes, so an
+        // identity watch would always run into the deadline. The old ~2 s
+        // fixed-delay notification reads trackInfo at show time and carries
+        // the NEW position.
+        let mode = sonos.lastTrackCommandSeeked ? "seek" : "track-change"
+
+        // Delivered Sonos track commands always notify unless the user turned
+        // notifications off or the PLAYER app is frontmost (a frontmost
+        // player needs no notification). The old needNoti/showNotifications
+        // gate is intentionally NOT part of this branch: it suppressed
+        // delivered commands whenever the room was playing and the Sonos
+        // controller app was present. It stays on the fallback path only.
+        DDLogInfo(
+            "CommandRouter: sonos track command delivered mode=\(mode); "
+                + "baseline=\(NowPlayingTrackWatchController.describeIdentity(baselineIdentity))"
+        )
+        DDLogDebug(
+            "CommandRouter: sonos \(commandName) mode=\(mode) "
+                + "alwaysShow=\(alwaysShow) playerFrontmost=\(playerFrontmost) "
+                + "needNoti=\(sonos.needNoti) "
+                + "identityReadMs=\(Int(identityMs * 1000)) "
+                + "commandMs=\(Int(commandMs * 1000))"
+        )
+
+        guard alwaysShow, !playerFrontmost else {
+            // Delivered commands never fall back to the old path, so a closed
+            // gate must log the reason: silent no-notification cases are
+            // banned.
+            DDLogDebug(
+                "CommandRouter: sonos \(commandName) gate closed; no notification "
+                    + "(alwaysShow=\(alwaysShow) playerFrontmost=\(playerFrontmost))"
+            )
+            return true
+        }
+
+        if sonos.lastTrackCommandSeeked {
+            DDLogDebug(
+                "CommandRouter: sonos \(commandName) seek path; "
+                    + "fixed-delay notification"
+            )
+            selection.showNotificationDelayed(usingFallback: false)
+        } else {
+            DDLogDebug(
+                "CommandRouter: sonos \(commandName) watch path scheduled"
+            )
+            trackChangeNotifier.schedule(
+                selection: selection,
+                tab: sonos,
+                strategy: .sonos(sonos),
+                baselineIdentity: baselineIdentity
+            )
+        }
+        return true
+    }
+
+    /// The pre-command track identity used as the watch baseline.
+    ///
+    /// Native players use their current client; matched bridge tabs use the
+    /// cached system client. Page-only (unmatched) tabs return nil: they are
+    /// not covered and keep the fixed-delay notification.
+    private func trackChangeBaseline(for tab: TabAdapter) -> String? {
+        if let native = tab as? NowPlayingNativeTabAdapter {
+            return native.currentClient.trackIdentityKey
+        }
+        if let bridge = tab as? BrowserBridgeTabAdapter {
+            return bridge.systemClient?.trackIdentityKey
+        }
+        return nil
+    }
+
+    /// Routes a track command and classifies the delivery.
+    private func routeDetailed(tab: TabAdapter, command: RoutedCommand) -> TrackDelivery {
+        if let bridge = tab as? BrowserBridgeTabAdapter {
+            return performDetailed(command: command, bridge: bridge)
+        }
+        if let native = tab as? NowPlayingNativeTabAdapter {
+            return performDetailed(command: command, client: native.currentClient)
+        }
+        return .failed
+    }
+
+    /// Turns the detailed delivery into a notification: covered `.track`
+    /// deliveries schedule the identity-aware watch behind the existing
+    /// gates; seek/page deliveries and the defensive fallback keep the
+    /// fixed-delay path; failures notify nothing.
+    private func handleTrackDelivery(
+        _ delivery: TrackDelivery,
+        tab: TabAdapter,
+        selection: BSActiveTab,
+        baselineIdentity: String?
+    ) {
+        switch delivery {
+        case .trackChange(let bundleIdentifier):
+            var shouldNotify = false
+            let exception = tryBlock {
+                shouldNotify = tab.showNotifications() && alwaysShowNotification() && !tab.frontmost()
+            }
+            if exception == nil, shouldNotify, let baselineIdentity {
+                DDLogInfo(
+                    "CommandRouter: track-delivery result=track-change "
+                        + "target=\(bundleIdentifier) "
+                        + "baseline=\(NowPlayingTrackWatchController.describeIdentity(baselineIdentity))"
+                )
+                trackChangeNotifier.schedule(
+                    selection: selection,
+                    tab: tab,
+                    strategy: .mediaRemote(bundleIdentifier: bundleIdentifier),
+                    baselineIdentity: baselineIdentity
+                )
+            } else {
+                // Defensive: without a baseline the watch cannot compare
+                // identities; keep the fixed-delay path.
+                notifyTrackChange(tab: tab, selection: selection)
+            }
+        case .other:
+            notifyTrackChange(tab: tab, selection: selection)
+        case .failed:
+            DDLogDebug("CommandRouter: track-delivery result=failed; no notification")
+        }
     }
 
     @objc(performFavoriteWithSelection:)
@@ -471,21 +707,32 @@ final class CommandRouter: NSObject {
     /// Used by the generic native adapter when it is called through
     /// `BSActiveTab` rather than through the selection-based router methods.
     func perform(command: RoutedCommand, client: NowPlayingClient) -> Bool {
+        performDetailed(command: command, client: client).delivered
+    }
+
+    /// Detailed native delivery: the same guards and logs as
+    /// `perform(command:client:)`, plus the track-change classification for
+    /// next/previous. A successful `.track` plan is `.trackChange` (the
+    /// player publishes a new track); a successful skip/seek plan is `.other`.
+    private func performDetailed(
+        command: RoutedCommand,
+        client: NowPlayingClient
+    ) -> TrackDelivery {
         guard !isExcluded(client: client) else {
             DDLogDebug(
                 "CommandRouter: excluded native client; command ignored"
             )
-            return false
+            return .failed
         }
         guard routing.targetedCommandsAvailable else {
             DDLogDebug(
                 "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
                     + "result=unavailable reason=targeted-commands-unavailable"
             )
-            return false
+            return .failed
         }
         guard let bundleIdentifier = client.effectiveBundleIdentifier else {
-            return false
+            return .failed
         }
         guard let plan = Self.mediaRemotePlan(for: command, client: client) else {
             DDLogDebug(
@@ -493,9 +740,19 @@ final class CommandRouter: NSObject {
                     + "target=\(bundleIdentifier) result=unavailable "
                     + "reason=unsupported available=\(availableCommands(client))"
             )
-            return false
+            return .failed
         }
-        return send(plan: plan, client: client, bundleIdentifier: bundleIdentifier, source: "native")
+        guard send(
+            plan: plan,
+            client: client,
+            bundleIdentifier: bundleIdentifier,
+            source: "native"
+        ) else {
+            return .failed
+        }
+        return plan.kind == .track
+            ? .trackChange(bundleIdentifier: bundleIdentifier)
+            : .other
     }
 
     /// Explicit pause for the generic native adapter. A paused client is
@@ -672,11 +929,23 @@ final class CommandRouter: NSObject {
     /// command, the targeted transaction fails, or a toggle/pause does not
     /// change the selected tab's state.
     func perform(command: RoutedCommand, bridge: BrowserBridgeTabAdapter) -> Bool {
+        performDetailed(command: command, bridge: bridge).delivered
+    }
+
+    /// Detailed bridge delivery: the same System First logic, guards and logs
+    /// as `perform(command:bridge:)`, plus the track-change classification
+    /// for next/previous. A successful system `.track` plan is `.trackChange`
+    /// (the player publishes a new track); a successful system skip plan or a
+    /// delivered page command is `.other`.
+    private func performDetailed(
+        command: RoutedCommand,
+        bridge: BrowserBridgeTabAdapter
+    ) -> TrackDelivery {
         guard !isExcluded(bridge: bridge) else {
             DDLogDebug(
                 "CommandRouter: excluded web controller; command ignored"
             )
-            return false
+            return .failed
         }
         let cachedClient = bridge.systemClient
         var systemClient: NowPlayingClient?
@@ -724,7 +993,9 @@ final class CommandRouter: NSObject {
                     source: "bridge tab \(bridge.bridgeTabId)"
                 ) {
                     guard command == .toggle else {
-                        return true
+                        return plan.kind == .track
+                            ? .trackChange(bundleIdentifier: bundleIdentifier)
+                            : .other
                     }
                     let expectedPlaying = !wasPlaying
                     let check = verifyBrowserState(
@@ -738,7 +1009,7 @@ final class CommandRouter: NSObject {
                             + "result=\(check.matched ? "match" : "unchanged")"
                     )
                     if check.matched {
-                        return true
+                        return .other
                     }
                     DDLogDebug(
                         "CommandRouter: transport=system command=toggle "
@@ -767,7 +1038,7 @@ final class CommandRouter: NSObject {
                                 + "result=\(pageCheck.matched ? "match" : "unchanged")"
                         )
                     }
-                    return pageRetry
+                    return pageRetry ? .other : .failed
                 }
                 DDLogDebug(
                     "CommandRouter: transport=system command=\(routedCommandName(for: command)) "
@@ -783,7 +1054,7 @@ final class CommandRouter: NSObject {
         }
 
         guard let pageCommand = bridgeCommandName(for: command) else {
-            return false
+            return .failed
         }
         let sent = sendBridgeCommand(named: pageCommand, bridge: bridge, offset: pageOffset)
         DDLogDebug(
@@ -791,7 +1062,7 @@ final class CommandRouter: NSObject {
                 + "target=\(bridge.bridgeInstanceId)#\(bridge.bridgeTabId) "
                 + "offset=\(pageOffset.map { String($0) } ?? "default") result=\(sent)"
         )
-        return sent
+        return sent ? .other : .failed
     }
 
     /// Explicit pause for the bridge tab. The live matched client is targeted

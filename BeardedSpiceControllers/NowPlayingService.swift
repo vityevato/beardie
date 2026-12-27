@@ -23,6 +23,11 @@ final class NowPlayingService {
     private let exclusionLock = NSLock()
     private var excludedBundleIdentifiers = Set<String>()
 
+    /// The identity-aware track-change watch. It owns the long-lived adapter
+    /// stream (a separate process slot from the one-shot runner above) and
+    /// the watch state the app polls after a next/previous command.
+    private let trackWatchController: NowPlayingTrackWatchController
+
     /// Last track-scoped (synthetic) artwork key resolved per source. When a
     /// new key arrives for the same source, the previous key belongs to a
     /// different track and its cache entry is stale. Accessed on `queue`.
@@ -38,11 +43,20 @@ final class NowPlayingService {
     private var lastRefreshAt: Date?
     private var lastSnapshot: NowPlayingSnapshot?
 
-    init(runner: MediaRemoteAdapterRunning? = MediaRemoteAdapterRunner()) {
+    init(
+        runner: MediaRemoteAdapterRunning? = MediaRemoteAdapterRunner(),
+        streamRunner: MediaRemoteStreamRunning? = MediaRemoteStreamRunner()
+    ) {
         self.runner = runner
         self.electionController = ElectionController(runner: runner)
+        let trackWatch = NowPlayingTrackWatchController(streamRunner: streamRunner)
+        self.trackWatchController = trackWatch
         if runner == nil {
             lastError = MediaRemoteAdapterError.resourcesMissing.localizedDescription
+        }
+        // `self` is fully initialized here, so the seed read can capture it.
+        trackWatch.seedClient = { [weak self] bundleIdentifier, completion in
+            self?.seedTrackWatchIdentity(bundleIdentifier, completion: completion)
         }
     }
 
@@ -605,6 +619,69 @@ final class NowPlayingService {
     /// Called when the last host connection goes away.
     func cancelActiveTransaction(completion: (() -> Void)? = nil) {
         electionController.cancelActiveTransaction(completion: completion)
+    }
+
+    // MARK: - Track watch
+
+    /// Starts or extends the identity-aware track-change watch window for one
+    /// bundle. The XPC service runs the adapter stream as a separate process
+    /// and records the watched bundle's track identity until the deadline.
+    func startTrackWatch(
+        bundleIdentifier: String,
+        deadlineSeconds: TimeInterval,
+        completion: ((NowPlayingTrackWatchState) -> Void)? = nil
+    ) {
+        trackWatchController.start(
+            bundleIdentifier: bundleIdentifier,
+            deadlineSeconds: deadlineSeconds,
+            completion: completion
+        )
+    }
+
+    /// The cheap in-memory watch state for one bundle. A bundle that is not
+    /// watched reads as `notStarted`.
+    func trackWatchState(bundleIdentifier: String) -> NowPlayingTrackWatchState {
+        trackWatchController.currentState(bundleIdentifier: bundleIdentifier)
+    }
+
+    /// Stops the watch and its stream. Called when the last host connection
+    /// goes away.
+    func stopTrackWatch() {
+        trackWatchController.stop()
+    }
+
+    /// One targeted `get --bundle-id` read used to seed the watch baseline.
+    /// The stream does not reliably emit the current state at start (an app
+    /// that is not elected produces an empty payload), so the watch needs the
+    /// pre-command identity from a one-shot read. Best effort: a failed read
+    /// leaves the identity nil and the stream observations take over.
+    private func seedTrackWatchIdentity(
+        _ bundleIdentifier: String,
+        completion: @escaping (NowPlayingClient?) -> Void
+    ) {
+        guard let runner else {
+            completion(nil)
+            return
+        }
+        runner.run(
+            arguments: ["get", "--bundle-id=\(bundleIdentifier)"],
+            timeout: 8
+        ) { result in
+            guard case .success(let data) = result,
+                  let clients = try? NowPlayingParser.parseClientList(from: data)
+            else {
+                completion(nil)
+                return
+            }
+            let target = bundleIdentifier.lowercased()
+            let matches = clients.filter {
+                ($0.effectiveBundleIdentifier ?? "").lowercased() == target
+                    || ($0.bundleIdentifier ?? "").lowercased() == target
+            }
+            completion(matches.max {
+                Self.targetedArtworkScore($0) < Self.targetedArtworkScore($1)
+            })
+        }
     }
 
     func reset(completion: @escaping (Bool) -> Void) {
