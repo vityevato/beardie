@@ -31,22 +31,36 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     /// blocked by an unreachable room.
     static let boundedRequestTimeout: TimeInterval = 0.5
 
+    /// Upper bound for the whole `trackInfo()` read (track + artwork).
+    ///
+    /// The artwork fetch of a sick room can stall for seconds (observed
+    /// 5.38 s) and `trackInfo()` runs on the serial notification queue, so
+    /// an unbounded wait would stall every pending notification. On timeout
+    /// the partial track data (image nil) is returned instead.
+    static let trackInfoTimeout: TimeInterval = 6.0
+
     /// Network operations used by the synchronous selection reads. Production
     /// instances use the live SonosInteractor; tests can inject closures.
     struct Operations {
         let singleTrack: () -> Single<Track?>
+        let singleImage: (Track) -> Maybe<Data>
         let singleTransportState: () -> Single<TransportState>
         let getTransportState: () -> Observable<TransportState>
         let setTransport: (TransportState) -> Completable
+        let setNextTrack: () -> Completable
+        let setPreviousTrack: () -> Completable
 
         static func live(for group: Group) -> Operations {
             Operations(
                 singleTrack: { SonosInteractor.singleTrack(group) },
+                singleImage: { SonosArtworkLoader.shared.singleImage(for: $0) },
                 singleTransportState: { SonosInteractor.singleTransportState(group) },
                 getTransportState: { SonosInteractor.getTransportState(group) },
                 setTransport: { state in
                     SonosInteractor.setTransport(state: state, for: group)
-                }
+                },
+                setNextTrack: { SonosInteractor.setNextTrack(group) },
+                setPreviousTrack: { SonosInteractor.setPreviousTrack(group) }
             )
         }
     }
@@ -208,11 +222,13 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
         let bag = DisposeBag()
         
         if self.seek(Self.seekOffset, sync) {
+            lastTrackCommandSeeked = true
             return true
         }
+        lastTrackCommandSeeked = false
         
         sync.enter()
-        SonosInteractor.setNextTrack(self.group)
+        operations.setNextTrack()
             .subscribe { event in
                 if case .completed = event { result = true }
                 sync.leave()
@@ -233,11 +249,13 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
         let bag = DisposeBag()
         
         if self.seek(-(Self.seekOffset), sync) {
+            lastTrackCommandSeeked = true
             return true
         }
+        lastTrackCommandSeeked = false
         
         sync.enter()
-        SonosInteractor.setPreviousTrack(self.group)
+        operations.setPreviousTrack()
             .observeOn(self.queue)
             .subscribe { event in
                 if case .completed = event { result = true }
@@ -283,12 +301,54 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
         return self.application == nil || self.needNoti
     }
     
+    /// Lightweight track identity for the track-change watch: a single
+    /// `singleTrack` read WITHOUT the artwork/image fetch (`trackInfo` fetches
+    /// the image on every call), bounded by `boundedRequestTimeout`.
+    ///
+    /// Returns the same trimmed title/artist/album identity (unit separator
+    /// U+1F) as `NowPlayingClient.trackIdentityKey`, or nil on timeout or
+    /// error. The router reads it before a Sonos next/previous command as the
+    /// watch baseline; the notifier polls it while waiting for the change.
+    func trackIdentity() -> String? {
+        switch waitForSingle(operations.singleTrack()) {
+        case .success(let track):
+            guard let track else {
+                return nil
+            }
+            return Self.trackIdentityKey(
+                title: track.title,
+                artist: track.artist,
+                album: track.album
+            )
+        case .failure(let error):
+            DDLogDebug(
+                "SonosTabAdapter.trackIdentity failed for \(displayName): "
+                    + "\(error.localizedDescription)"
+            )
+            return nil
+        case .timeout:
+            DDLogDebug(
+                "SonosTabAdapter.trackIdentity timed out after "
+                    + "\(Int(Self.boundedRequestTimeout * 1000)) ms for \(displayName); "
+                    + "returning nil"
+            )
+            return nil
+        }
+    }
+    
+    /// The same trim + unit-separator join as `NowPlayingClient.trackIdentityKey`.
+    static func trackIdentityKey(title: String?, artist: String?, album: String?) -> String {
+        [title, artist, album]
+            .map { $0?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+            .joined(separator: "\u{1F}")
+    }
+    
     override func trackInfo() -> BSTrack! {
         var result: BSTrack! = BSTrack()
         let localBag = DisposeBag()
         let sync = DispatchGroup()
         sync.enter()
-        SonosInteractor.singleTrack(self.group)
+        operations.singleTrack()
             .observeOn(self.queue)
             .subscribe { [weak self] event in
                 defer {
@@ -336,7 +396,7 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
                         }
                     }
                     sync.enter()
-                    SonosInteractor.singleImage(track)
+                    operations.singleImage(track)
                         .observeOn(self.queue)
                         .subscribe { [weak self] event in
                             defer {
@@ -349,19 +409,39 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
                             default:
                                 result?.image = nil
                             }
-                            DDLogDebug("Group (\(self.group.name)) image track: \(String(describing: result))")
+                            DDLogDebug("Group (\(self.groupName)) image track: \(String(describing: result))")
                         }
                         .disposed(by: localBag)
                     
                 default:
                     result = nil
                 }
-                DDLogDebug("Group (\(self.group.name)) track: \(String(describing: result))")
+                DDLogDebug("Group (\(self.groupName)) track: \(String(describing: result))")
                 
             }
             .disposed(by: localBag)
         
-        sync.wait()
+        // Bounded wait: a stalled artwork fetch must not block the serial
+        // notification queue forever. On timeout return the partial track
+        // data (image nil) as a copy, so a late image event can never mutate
+        // an object the caller already holds.
+        let waitResult = sync.wait(timeout: .now() + Self.trackInfoTimeout)
+        if waitResult == .timedOut {
+            DDLogDebug(
+                "SonosTabAdapter.trackInfo timed out after "
+                    + "\(Int(Self.trackInfoTimeout * 1000)) ms for \(displayName); "
+                    + "returning partial track data without image"
+            )
+            guard let result else {
+                return nil
+            }
+            let partial = BSTrack()
+            partial.track = result.track
+            partial.artist = result.artist
+            partial.album = result.album
+            partial.progress = result.progress
+            return partial
+        }
         
         return result
     }
@@ -502,9 +582,23 @@ final class SonosTabAdapter: TabAdapter, BSVolumeControlProtocol {
     private var hasLastKnownTitle = false
     private var lastKnownAutoSelectable: Bool?
     private var wasActivated = false
-    private var needNoti = true
-    private var seekSubject: BehaviorSubject<(pos: UInt, duration: UInt)>?
+    /// Reference value for the Sonos track-command gate logging; the router
+    /// no longer uses it to suppress delivered-command notifications.
+    var needNoti = true
+    /// Active podcast/long-track seek session. Internal so tests can seed a
+    /// session and exercise the seek path of `next()`/`previous()` without
+    /// network access.
+    var seekSubject: BehaviorSubject<(pos: UInt, duration: UInt)>?
     private var seekBag: DisposeBag!
+    /// Set by `next()`/`previous()` to record which command path ran: the
+    /// seek path (podcast/long-track seek settings moved the position inside
+    /// the same track) or the real `setNextTrack`/`setPreviousTrack` path.
+    ///
+    /// Confinement: every player command path is serialized on
+    /// `AppDelegate.workingQueue` (BSActiveTab and CommandRouter dispatch
+    /// player commands there), and the router reads this flag immediately
+    /// after the command on the same queue, so a plain property is safe.
+    var lastTrackCommandSeeked = false
     
     private func switchState(onlyPause: Bool = false) -> Bool {
         let sync = DispatchGroup()

@@ -73,6 +73,26 @@
 /// The controller service skips them in `pauseOtherNowPlayingClients...`.
 - (void)setExcludedNowPlayingBundleIdentifiers:(NSArray<NSString *> * _Nonnull)bundleIdentifiers;
 
+/// Starts or extends a MediaRemote stream track watch for one bundle.
+///
+/// The service runs the adapter `stream` command as a separate long-lived
+/// process (never the one-shot runner's serial slot) and records the track
+/// identity of the elected now playing application while the window is
+/// open. Calling it again for the same bundle extends `deadlineSeconds`;
+/// calling it for a different bundle replaces the watch. The service
+/// terminates the stream at the deadline and on connection teardown. The
+/// completion returns a JSON-encoded `NowPlayingTrackWatchState`.
+- (void)startNowPlayingTrackWatchForBundle:(NSString *)bundleIdentifier
+                           deadlineSeconds:(double)deadlineSeconds
+                                completion:(void (^)(NSData * _Nonnull stateJSON))completion;
+
+/// Returns a JSON-encoded `NowPlayingTrackWatchState` for one bundle: the
+/// cheap in-memory watch state (running/dead/mismatch/notStarted, the last
+/// observed track identity and its observation time). Always returns data;
+/// a bundle that is not watched reads as `notStarted`.
+- (void)nowPlayingTrackWatchStateForBundle:(NSString *)bundleIdentifier
+                                completion:(void (^)(NSData * _Nonnull stateJSON))completion;
+
 - (void)prepareForClosingConnectionWithCompletion:(void (^)(void))completion;
 
 @end

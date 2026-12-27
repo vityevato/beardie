@@ -201,6 +201,7 @@ final class BSCService: NSObject, BSHeadphoneStatusListenerProtocol {
                     self.refreshShortcutMonitor()
                     _ = self.refreshAllControllers(nil)
                     self.nowPlayingService.cancelActiveTransaction()
+                    self.nowPlayingService.stopTrackWatch()
                 }
             }
         }
