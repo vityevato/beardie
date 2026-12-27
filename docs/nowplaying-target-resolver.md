@@ -4,7 +4,8 @@
   phantom-player visibility update: 2026-12-12; System First metadata update:
   2026-12-13; System First artwork update: 2026-12-13; System First commands
   and automatic pause-all update: 2026-12-13; Controller exclusions update:
-  2026-12-14.
+  2026-12-14; bounded artwork resolution update: 2026-12-26; identity-aware
+  track-change notification update: 2026-12-26.
 - Stage: 3 baseline for player selection and Raise/Hide; Stage 4 adds command
   routing; Stage 5 removes the legacy native adapters; Stage 6 removes the
   legacy web strategies and extension. The System First updates make browser
@@ -175,6 +176,122 @@ The command UI does not change. The status menu keeps only the player list and
 the existing application items; commands are triggered by hotkeys and media
 keys. There is no separate seek shortcut: seek is the Next/Previous fallback.
 
+## Identity-aware track-change notification
+
+After next/previous is delivered, the old path showed the track notification
+with a fixed 2-second delay (`CHANGE_TRACK_DELAY` in `BSActiveTab.h`). Slow
+players publish the new track to MediaRemote later (observed ~15 s on
+NaviBeat), and the native adapter only refreshed its cached client on tab
+refresh, so the notification could show the OLD track. Covered commands now
+wait for the observed identity change and refresh the selected adapter's data
+before showing. The mechanism is a hybrid watch; see
+[docs/nowplaying-mediaremote-adapter.md](nowplaying-mediaremote-adapter.md)
+for the XPC stream watch.
+
+Scope (decided):
+
+- Covered: confirmed `.track` MediaRemote commands — native players and
+  browser tabs with a confident system client match — plus Sonos next/previous
+  delivered via the router.
+- NOT covered (keep the fixed 2 s behavior): seek plans (`.skip` /
+  `.seekToPlaybackPosition`), page-fallback commands, page-only (unmatched)
+  browser tabs, favorite, toggle, the track-info shortcut, and Sonos SEEK
+  deliveries (podcast/long-track seek settings move the position inside the
+  same track, so the identity never changes). The rare Sonos retry path
+  (router fails → `BSActiveTab.next` retry succeeds) keeps the old 2 s
+  notification.
+
+Flow (`TrackChangeNotifier`):
+
+1. The router captures the baseline track identity BEFORE routing (native:
+   the current client; matched bridge tab: the cached system client; Sonos:
+   the bounded lightweight read before the command, ≤500 ms).
+2. After successful delivery of a covered command the router applies the
+   existing gates (`showNotifications() && alwaysShowNotification() &&
+   !frontmost()`) and schedules the watch instead of
+   `showNotificationDelayed(usingFallback: false)`. The router classifies the
+   delivery internally (`.trackChange` / `.other` / `.failed`); the public
+   Bool API is unchanged.
+3. The notifier restarts a 2 s debounce (the `CHANGE_TRACK_DELAY` value) and
+   starts or extends the XPC stream watch window (MediaRemote strategy,
+   bounded at 20 s from the last schedule), or nothing for Sonos (the adapter
+   is polled directly).
+4. When the debounce fires, the current identity is read with the strategy's
+   fresh reader (forced MediaRemote snapshot / lightweight Sonos read).
+   Changed → refresh the adapter data and show the notification. Unchanged →
+   wait until the deadline: MediaRemote polls the watch state (~0.5 s) and
+   falls back to forced snapshots (~1 s) when the stream is dead, mismatched
+   or unavailable; Sonos polls the lightweight identity read (~1 s,
+   `sonosPollInterval`).
+5. The first observed change wins (no stability wait — decided). The adapter
+   is refreshed before showing: native takes the fresh client
+   (`update(client:)`); a matched bridge tab is re-resolved through the
+   existing `BrowserTargetResolver` path and updated with
+   `update(systemClient:)`; Sonos `trackInfo` is live. Artwork relies on the
+   existing bounded resolution inside `trackInfo`
+   (`NowPlayingArtworkResolver`).
+6. On the deadline → show with the current data (show-on-timeout is decided
+   behavior).
+
+Rapid successive presses: each press bumps the generation (stale debounce
+items and wait loops exit silently at their next check), restarts the
+debounce and extends the watch window.
+
+Sonos via the router: when the selected tab is a `SonosTabAdapter`, the
+router calls `tab.next()`/`tab.previous()` itself, preserving the call order
+of the old `BSActiveTab` path (adapter command first). The adapter records
+which path the command took (`lastTrackCommandSeeked`, confined to
+`AppDelegate.workingQueue` like every player command path):
+
+- Seek delivery (podcast / long-track seek settings move the position inside
+  the SAME track): the identity never changes, so an identity watch would
+  always run into the deadline. The router uses the old ~2 s fixed-delay
+  notification (`showNotificationDelayed(usingFallback: false)`), which reads
+  `trackInfo` at show time and therefore carries the NEW position. No watch.
+- Track-change delivery: the notifier schedules the watch with the Sonos
+  strategy as described above.
+- Failure: the router returns `false` and the caller runs the adapter
+  fallback path (old 2 s notification).
+
+Notification policy for delivered Sonos track commands: always notify unless
+the `BeardedSpiceAlwaysShowNotification` setting is off or the PLAYER app is
+frontmost. `SonosTabAdapter.frontmost()` means the player app (not Beardie)
+is the frontmost application and the tab was activated from Beardie; a
+frontmost player needs no notification. The old `needNoti` /
+`showNotifications()` gate is intentionally NOT part of this branch — it
+suppressed delivered commands whenever the room was playing and the Sonos
+controller app was present — it stays on the fallback path only. A closed
+gate still returns `true` (delivered), logs the reason, and never fails
+silently.
+
+Logging: the Sonos branch logs at debug level the command (next/previous),
+the delivery result, the mode (`seek` / `track-change`), the gate values
+(`alwaysShow`, `playerFrontmost`, `needNoti` for reference), the chosen path
+(watch / fixed-delay / none + reason) and the measured durations of the
+`trackIdentity()` and `next()`/`previous()` calls in milliseconds. The
+DDLogInfo "delivered" summary line carries the mode.
+
+The Sonos baseline uses `SonosTabAdapter.trackIdentity()`: a singleTrack
+request WITHOUT the artwork/image fetch (`trackInfo` fetches the image on
+every call), bounded by `boundedRequestTimeout` (500 ms), returning the same
+trimmed title/artist/album identity (unit separator U+1F) as
+`NowPlayingClient.trackIdentityKey`; nil on timeout or error.
+
+`SonosTabAdapter.trackInfo()` is bounded by `trackInfoTimeout` (6 s): a
+stalled artwork fetch (observed 5.38 s) returns the partial track data
+(image nil) instead of blocking the serial notification queue, which would
+stall every pending notification. The `next()`/`previous()`/`seek()` waits
+stay unbounded by decision (command semantics; the duration logs above
+cover the evidence need). The Sonos identity poll inside the watch window
+uses `sonosPollInterval` (1.0 s), half the MediaRemote watch poll: fewer
+requests for a struggling device, +0.5 s detection latency inside the 20 s
+window.
+
+Logs follow the existing DDLog style: `CommandRouter: track-delivery
+result=track-change target=... baseline=...` and
+`TrackChangeNotifier: watch scheduled/change/timeout ... baseline=...
+current=...`.
+
 ## Automatic pause-all
 
 `CommandRouter.performToggle(with:)` is the single trigger for automatic
@@ -305,11 +422,20 @@ through `CommandRouter`.
 `NowPlayingArtworkStore`: the playing native clients' artwork is prefetched
 during `NowPlayingNativeTabs.tabs()` (working queue, cached by fingerprint), and
 a selected paused native client fetches its artwork lazily from `trackInfo()`.
-If the artwork is not ready or the fetch fails, the image stays empty instead of
-failing the notification. The same notification conversion that handles browser
-AVIF/TIFF artwork handles native artwork. The track-info notification path now
-shows the track data for a paused player that has metadata; the default
-notification is reserved for a player with no track data.
+A single MediaRemote read can miss the artwork (one-shot `clients` reads drop
+bytes intermittently, and a snapshot right after a track change can be
+MIME-only), so resolution is not one-shot: `NowPlayingCoordinator` retries
+through `NowPlayingArtworkResolver` with a bounded budget (6 attempts within
+about 2 s), preferring the targeted `get --bundle-id` read over waiting for a
+fresh snapshot. When the budget expires the image stays empty instead of
+failing the notification, and the notification is posted metadata-only.
+Targeted-read bytes are cached only when the read observed the same track
+identity as the requesting client, so a read taken during a track transition
+can never be paired with another track's metadata. The same notification
+conversion that handles browser AVIF/TIFF artwork handles native artwork. The
+track-info notification path now shows the track data for a paused player that
+has metadata; the default notification is reserved for a player with no track
+data.
 
 The source excludes:
 

@@ -71,6 +71,17 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         BSCService.shared.nowPlayingService.artwork(fingerprint: fingerprint, completion: completion)
     }
 
+    @objc(getNowPlayingTargetedArtworkWithBundle:completion:)
+    func getNowPlayingTargetedArtwork(
+        withBundle bundleIdentifier: String,
+        completion: @escaping (Data?) -> Void
+    ) {
+        BSCService.shared.nowPlayingService.targetedArtwork(
+            bundleIdentifier: bundleIdentifier,
+            completion: completion
+        )
+    }
+
     @objc(resetNowPlayingWithCompletion:)
     func resetNowPlaying(completion: @escaping (Bool) -> Void) {
         BSCService.shared.nowPlayingService.reset { success in
@@ -127,6 +138,35 @@ final class BeardedSpiceControllers: NSObject, BeardedSpiceControllersProtocol {
         BSCService.shared.nowPlayingService.setExcludedBundleIdentifiers(
             bundleIdentifiers
         )
+    }
+
+    @objc(startNowPlayingTrackWatchForBundle:deadlineSeconds:completion:)
+    func startNowPlayingTrackWatch(
+        forBundle bundleIdentifier: String,
+        deadlineSeconds: Double,
+        completion: @escaping (Data) -> Void
+    ) {
+        DDLogInfo(
+            "startNowPlayingTrackWatch bundle=\(bundleIdentifier) "
+                + "deadline=\(deadlineSeconds)s"
+        )
+        BSCService.shared.nowPlayingService.startTrackWatch(
+            bundleIdentifier: bundleIdentifier,
+            deadlineSeconds: deadlineSeconds
+        ) { state in
+            completion((try? JSONEncoder().encode(state)) ?? Data())
+        }
+    }
+
+    @objc(nowPlayingTrackWatchStateForBundle:completion:)
+    func nowPlayingTrackWatchState(
+        forBundle bundleIdentifier: String,
+        completion: @escaping (Data) -> Void
+    ) {
+        let state = BSCService.shared.nowPlayingService.trackWatchState(
+            bundleIdentifier: bundleIdentifier
+        )
+        completion((try? JSONEncoder().encode(state)) ?? Data())
     }
 
     @objc(prepareForClosingConnectionWithCompletion:)

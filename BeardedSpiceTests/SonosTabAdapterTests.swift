@@ -21,10 +21,21 @@ final class SonosTabAdapterTests: XCTestCase {
         let contentType: TrackContentType
         let progress: GroupProgress? = nil
 
-        init(title: String?, contentType: TrackContentType = .musicTrack) {
+        init(
+            title: String?,
+            artist: String? = nil,
+            album: String? = nil,
+            contentType: TrackContentType = .musicTrack
+        ) {
             var description: [TrackDescription: String] = [:]
             if let title = title {
                 description[.title] = title
+            }
+            if let artist = artist {
+                description[.artist] = artist
+            }
+            if let album = album {
+                description[.album] = album
             }
             self.description = description
             self.contentType = contentType
@@ -40,11 +51,17 @@ final class SonosTabAdapterTests: XCTestCase {
         var transportCalls = 0
         var getTransportStateCalls = 0
         var setTransportCalls: [TransportState] = []
+        var imageCalls = 0
+        var nextTrackCalls = 0
+        var previousTrackCalls = 0
 
         var track: Single<Track?> = .just(nil)
+        var image: Maybe<Data> = .never()
         var transport: Single<TransportState> = .just(.stopped)
         var getTransportState: Observable<TransportState> = .just(.stopped)
         var setTransport: Completable = .empty()
+        var nextTrack: Completable = .never()
+        var previousTrack: Completable = .never()
 
         func operations() -> SonosTabAdapter.Operations {
             SonosTabAdapter.Operations(
@@ -54,6 +71,13 @@ final class SonosTabAdapterTests: XCTestCase {
                     }
                     self.trackCalls += 1
                     return self.track
+                },
+                singleImage: { [weak self] _ in
+                    guard let self = self else {
+                        return .never()
+                    }
+                    self.imageCalls += 1
+                    return self.image
                 },
                 singleTransportState: { [weak self] in
                     guard let self = self else {
@@ -75,6 +99,20 @@ final class SonosTabAdapterTests: XCTestCase {
                     }
                     self.setTransportCalls.append(state)
                     return self.setTransport
+                },
+                setNextTrack: { [weak self] in
+                    guard let self = self else {
+                        return .never()
+                    }
+                    self.nextTrackCalls += 1
+                    return self.nextTrack
+                },
+                setPreviousTrack: { [weak self] in
+                    guard let self = self else {
+                        return .never()
+                    }
+                    self.previousTrackCalls += 1
+                    return self.previousTrack
                 }
             )
         }
@@ -295,5 +333,399 @@ final class SonosTabAdapterTests: XCTestCase {
         backend.getTransportState = .just(.paused)
         XCTAssertTrue(adapter.pause())
         XCTAssertEqual(backend.setTransportCalls, [.paused, .playing, .paused])
+    }
+
+    // MARK: - Track-change watch identity read
+
+    func testTrackIdentityJoinsTrimmedFieldsWithUnitSeparator() {
+        let backend = Backend()
+        backend.track = .just(
+            FakeTrack(title: " Song ", artist: " Artist ", album: " Album ")
+        )
+        let adapter = makeAdapter(backend)
+
+        // The same trim + unit-separator identity as
+        // NowPlayingClient.trackIdentityKey.
+        XCTAssertEqual(adapter.trackIdentity(), "Song\u{1F}Artist\u{1F}Album")
+        XCTAssertEqual(backend.trackCalls, 1)
+    }
+
+    func testTrackIdentityTreatsMissingFieldsAsEmpty() {
+        let backend = Backend()
+        backend.track = .just(FakeTrack(title: "Song"))
+        let adapter = makeAdapter(backend)
+
+        XCTAssertEqual(adapter.trackIdentity(), "Song\u{1F}\u{1F}")
+    }
+
+    func testTrackIdentityNilWhenRoomReportsNoTrack() {
+        let backend = Backend()
+        backend.track = .just(nil)
+        let adapter = makeAdapter(backend)
+
+        XCTAssertNil(adapter.trackIdentity())
+        XCTAssertEqual(backend.trackCalls, 1)
+    }
+
+    func testTrackIdentityIsBoundedOnHangingEndpoint() {
+        let backend = Backend()
+        // The hanging-endpoint pattern: the endpoint never answers.
+        backend.track = .never()
+        let adapter = makeAdapter(backend)
+
+        var identity: String? = "sentinel"
+        let elapsed = measureElapsed {
+            identity = adapter.trackIdentity()
+        }
+        XCTAssertNil(identity)
+        XCTAssertGreaterThanOrEqual(
+            elapsed,
+            SonosTabAdapter.boundedRequestTimeout * 0.8
+        )
+        XCTAssertLessThan(elapsed, 2.0)
+    }
+
+    func testTrackIdentityNilOnError() {
+        let backend = Backend()
+        backend.track = .error(TestError.offline)
+        let adapter = makeAdapter(backend)
+
+        XCTAssertNil(adapter.trackIdentity())
+        XCTAssertEqual(backend.trackCalls, 1)
+    }
+
+    // MARK: Track command path (seek vs track-change)
+
+    func testNextSeekPathSetsTheSeekFlagAndSkipsSetNextTrack() {
+        UserDefaults.standard.set(
+            true,
+            forKey: UserDefaultsKeys.SonosSeekOnPodcast
+        )
+        defer {
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        }
+        let backend = Backend()
+        backend.nextTrack = .empty()
+        let adapter = makeAdapter(backend)
+        // A seeded seek session makes next() take the seek path without
+        // any network access.
+        adapter.seekSubject = BehaviorSubject(value: (pos: 60, duration: 300))
+
+        XCTAssertTrue(adapter.next())
+        XCTAssertTrue(adapter.lastTrackCommandSeeked)
+        XCTAssertEqual(backend.nextTrackCalls, 0)
+    }
+
+    func testNextTrackPathClearsTheSeekFlag() {
+        // Defaults.plist registers the seek options as true; the track path
+        // must be exercised with them explicitly off.
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+        UserDefaults.standard.set(false, forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        defer {
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnPodcast)
+            UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.SonosSeekOnLongTrack)
+        }
+        let backend = Backend()
+        backend.nextTrack = .empty()
+        let adapter = makeAdapter(backend)
+        adapter.seekSubject = BehaviorSubject(value: (pos: 60, duration: 300))
+
+        XCTAssertTrue(adapter.next())
+        XCTAssertFalse(adapter.lastTrackCommandSeeked)
+        XCTAssertEqual(backend.nextTrackCalls, 1)
+    }
+
+    // MARK: Bounded trackInfo
+
+    func testTrackInfoBoundedOnHangingImage() {
+        let backend = Backend()
+        backend.track = .just(FakeTrack(title: "Song", artist: "Artist", album: nil))
+        backend.image = .never()
+        let adapter = makeAdapter(backend)
+
+        var info: BSTrack?
+        let elapsed = measureElapsed {
+            info = adapter.trackInfo()
+        }
+
+        // The track data arrives; the artwork never completes, so the bound
+        // returns the partial result instead of blocking forever.
+        XCTAssertNotNil(info)
+        XCTAssertEqual(info?.track, "Song")
+        XCTAssertNil(info?.image)
+        XCTAssertGreaterThanOrEqual(elapsed, SonosTabAdapter.trackInfoTimeout - 0.5)
+        XCTAssertLessThan(elapsed, SonosTabAdapter.trackInfoTimeout + 2)
+    }
+}
+
+/// Covers the Sonos artwork loader: visible failures (URL + status), the
+/// RxSonosLib result semantics (200/204 with a non-empty body), the local
+/// cache and the reflection fallback. All tests stay offline via the
+/// injected fetch seam.
+final class SonosArtworkLoaderTests: XCTestCase {
+
+    private struct ArtworkTrack: Track {
+        let queueItem: Int = 0
+        let duration: UInt = 180
+        let uri: String
+        let description: [TrackDescription: String]
+        let contentType: TrackContentType = .musicTrack
+        let progress: GroupProgress? = nil
+        let imageUri: URL
+
+        init(uri: String = "track://test", imageUri: URL) {
+            self.uri = uri
+            self.imageUri = imageUri
+            self.description = [.title: "Song"]
+        }
+    }
+
+    private struct ArtworkTrackWithoutImage: Track {
+        let queueItem: Int = 0
+        let duration: UInt = 180
+        let uri: String
+        let description: [TrackDescription: String] = [:]
+        let contentType: TrackContentType = .musicTrack
+        let progress: GroupProgress? = nil
+
+        init() {
+            self.uri = "track://no-image"
+        }
+    }
+
+    private final class FakeFetcher: SonosArtworkLoader.Fetching {
+        var outcomes: [SonosArtworkLoader.Outcome] = []
+        private(set) var requested: [URL] = []
+
+        func fetch(_ url: URL) async -> SonosArtworkLoader.Outcome {
+            requested.append(url)
+            guard !outcomes.isEmpty else {
+                return SonosArtworkLoader.Outcome(
+                    data: Data(),
+                    statusCode: 200,
+                    mimeType: "image/jpeg",
+                    errorDescription: nil,
+                    cancelled: false
+                )
+            }
+            return outcomes.removeFirst()
+        }
+    }
+
+    private final class MaybeResultBox {
+        private let lock = NSLock()
+        private var data: Data?
+        private var didComplete = false
+        private var failed = false
+
+        func markSuccess(_ value: Data) {
+            lock.lock()
+            data = value
+            lock.unlock()
+        }
+
+        func markCompleted() {
+            lock.lock()
+            didComplete = true
+            lock.unlock()
+        }
+
+        func markFailed() {
+            lock.lock()
+            failed = true
+            lock.unlock()
+        }
+
+        var value: Data? {
+            lock.lock()
+            defer { lock.unlock() }
+            return data
+        }
+
+        var isCompleted: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return didComplete
+        }
+
+        var isFailed: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return failed
+        }
+    }
+
+    private func makeDiskDirectory() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("beardie-artwork-loader-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    private func awaitMaybe(
+        _ maybe: Maybe<Data>,
+        timeout: TimeInterval = 3
+    ) -> MaybeResultBox {
+        let box = MaybeResultBox()
+        let resolved = expectation(description: "maybe resolved")
+        maybe.subscribe(
+            onSuccess: { value in
+                box.markSuccess(value)
+                resolved.fulfill()
+            },
+            onError: { _ in
+                box.markFailed()
+                resolved.fulfill()
+            },
+            onCompleted: {
+                box.markCompleted()
+                resolved.fulfill()
+            }
+        )
+        wait(for: [resolved], timeout: timeout)
+        return box
+    }
+
+    func testLoaderReturnsDataFor200AndCachesIt() {
+        let directory = makeDiskDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let payload = Data("cover-bytes".utf8)
+        let fetcher = FakeFetcher()
+        fetcher.outcomes = [
+            SonosArtworkLoader.Outcome(
+                data: payload,
+                statusCode: 200,
+                mimeType: "image/jpeg",
+                errorDescription: nil,
+                cancelled: false
+            ),
+        ]
+        let loader = SonosArtworkLoader(fetcher: fetcher, diskCacheDirectory: directory)
+        let track = ArtworkTrack(imageUri: URL(string: "https://example.com/cover.jpg")!)
+
+        let first = awaitMaybe(loader.singleImage(for: track))
+        XCTAssertEqual(first.value, payload)
+        XCTAssertEqual(fetcher.requested.count, 1)
+
+        // The second call must be an instant cache hit without a request.
+        let second = awaitMaybe(loader.singleImage(for: track), timeout: 1)
+        XCTAssertEqual(second.value, payload)
+        XCTAssertEqual(fetcher.requested.count, 1)
+
+        // A fresh loader over the same disk directory hits the disk cache.
+        let reloadFetcher = FakeFetcher()
+        let reloaded = SonosArtworkLoader(
+            fetcher: reloadFetcher,
+            diskCacheDirectory: directory
+        )
+        let third = awaitMaybe(reloaded.singleImage(for: track), timeout: 1)
+        XCTAssertEqual(third.value, payload)
+        XCTAssertEqual(reloadFetcher.requested.isEmpty, true)
+    }
+
+    func testLoaderEmptyOn404AndReportsStatus() {
+        let directory = makeDiskDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = URL(string: "https://getaa.example.com/missing.jpg")!
+        let fetcher = FakeFetcher()
+        fetcher.outcomes = [
+            SonosArtworkLoader.Outcome(
+                data: Data(),
+                statusCode: 404,
+                mimeType: nil,
+                errorDescription: nil,
+                cancelled: false
+            ),
+        ]
+        let loader = SonosArtworkLoader(fetcher: fetcher, diskCacheDirectory: directory)
+        var observedURL: URL?
+        var observedStatus: Int?
+        loader.outcomeObserver = { outcomeURL, outcome in
+            observedURL = outcomeURL
+            observedStatus = outcome.statusCode
+        }
+
+        let result = awaitMaybe(loader.singleImage(for: ArtworkTrack(imageUri: url)))
+        XCTAssertTrue(result.isCompleted)
+        XCTAssertNil(result.value)
+        XCTAssertEqual(observedURL, url)
+        XCTAssertEqual(observedStatus, 404)
+        XCTAssertEqual(fetcher.requested, [url])
+    }
+
+    func testLoaderEmptyOnTransportError() {
+        let directory = makeDiskDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fetcher = FakeFetcher()
+        fetcher.outcomes = [
+            SonosArtworkLoader.Outcome(
+                data: nil,
+                statusCode: nil,
+                mimeType: nil,
+                errorDescription: "network down",
+                cancelled: false
+            ),
+        ]
+        let loader = SonosArtworkLoader(fetcher: fetcher, diskCacheDirectory: directory)
+        var observedError: String?
+        loader.outcomeObserver = { _, outcome in
+            observedError = outcome.errorDescription
+        }
+
+        let result = awaitMaybe(
+            loader.singleImage(for: ArtworkTrack(imageUri: URL(string: "https://example.com/c.jpg")!))
+        )
+        XCTAssertTrue(result.isCompleted)
+        XCTAssertNil(result.value)
+        XCTAssertEqual(observedError, "network down")
+    }
+
+    func testLoaderEmptyOnEmptyBody() {
+        let directory = makeDiskDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // 204 with an empty body and 200 with an empty body both degrade to
+        // empty, matching the RxSonosLib result semantics.
+        for (index, status) in [204, 200].enumerated() {
+            let fetcher = FakeFetcher()
+            fetcher.outcomes = [
+                SonosArtworkLoader.Outcome(
+                    data: Data(),
+                    statusCode: status,
+                    mimeType: nil,
+                    errorDescription: nil,
+                    cancelled: false
+                ),
+            ]
+            let loader = SonosArtworkLoader(
+                fetcher: fetcher,
+                diskCacheDirectory: directory.appendingPathComponent("case-\(index)")
+            )
+            let result = awaitMaybe(
+                loader.singleImage(for: ArtworkTrack(
+                    imageUri: URL(string: "https://example.com/empty-\(index).jpg")!
+                ))
+            )
+            XCTAssertTrue(result.isCompleted, "status \(status) with an empty body must be empty")
+            XCTAssertNil(result.value)
+        }
+    }
+
+    func testLoaderFallsBackToInteractorWithoutImageUri() {
+        let directory = makeDiskDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fetcher = FakeFetcher()
+        let loader = SonosArtworkLoader(fetcher: fetcher, diskCacheDirectory: directory)
+
+        // A track without the internal imageUri property degrades to the
+        // original SonosInteractor path: no loader request at all, and the
+        // interactor yields empty for tracks that are not TrackImage.
+        let result = awaitMaybe(loader.singleImage(for: ArtworkTrackWithoutImage()), timeout: 1)
+        XCTAssertTrue(result.isCompleted)
+        XCTAssertNil(result.value)
+        XCTAssertEqual(fetcher.requested.isEmpty, true)
+    }
+
+    func testArtworkURLReflectionFindsStoredImageUri() {
+        let url = URL(string: "https://example.com/reflect.jpg")!
+        XCTAssertEqual(SonosArtworkLoader.artworkURL(for: ArtworkTrack(imageUri: url)), url)
+        XCTAssertNil(SonosArtworkLoader.artworkURL(for: ArtworkTrackWithoutImage()))
     }
 }

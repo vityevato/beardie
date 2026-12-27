@@ -5,7 +5,8 @@
   2026-12-10; System First metadata update: 2026-12-13; System First artwork
   update: 2026-12-13; System First commands and preferred-interval page seek
   update: 2026-12-13; web controller discovery update: 2026-12-14;
-  bridge retry update: 2026-12-14.
+  bridge retry update: 2026-12-14; track-scoped system artwork update:
+  2026-12-26.
 - Scope: add a separate `BrowserBridgeService` and new Chrome MV3 / Safari Web
   Extension sources. Stage 6 removed the legacy web-strategy bridge and
   extensions.
@@ -359,6 +360,15 @@ The snapshot carries only artwork fingerprints/MIME types; the app caches the
 fetched bytes in its Caches directory and in memory, and only requests artwork
 for the matched playing client. A debug line reports
 `artwork=system|page|none` next to the metadata source.
+
+Browser clients are the common case for MIME-only snapshots, so the system
+artwork key is track-scoped (`request:<source>|<sha16(title/artist/album)>|<mime>`):
+the key changes with the track, a file cached for an earlier track can never be
+served under a later track's metadata, and the XPC service verifies every
+targeted read against the requesting track before caching it. Artwork misses
+are retried with a bounded budget (see
+[MediaRemote adapter](nowplaying-mediaremote-adapter.md)) before the page
+artwork fallback or a metadata-only notification wins.
 
 Both system artwork (for example `image/tiff`) and page artwork (for example
 AVIF) are decoded with ImageIO and re-encoded to JPEG before the notification

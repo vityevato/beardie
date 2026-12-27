@@ -99,7 +99,9 @@ Local E2E used a Debug-only `BeardieDebugCommands` distributed-notification hook
 (`-BeardieDebugCommands YES`) to drive the same `playPauseToggle` / `nextTrack` /
 `previousTrack` / `favorite` paths as media keys, plus a `logState` command and
 a targeted-command helper. The hook is compiled only in `#if DEBUG` and is not
-registered unless the flag is passed.
+registered unless the flag is passed. The app target's Debug configuration sets
+`SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG` so the hook is part of Debug
+builds (Release and Beta do not define the condition).
 
 - Vendor transaction with two stand-in Now Playing applications:
   - playing application B, command `Play` to paused A: only A received `play`,
